@@ -1,0 +1,13 @@
+{
+  "name": "poe2bp",
+  "version": "1.0.0",
+  "description": "Path of Exile 2 Build Planner, Skill Tree Explorer & Meta Analyzer",
+  "scripts": {
+    "start": "npx http-server -p 5173 -c-1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Amizael/Poe2BP.git"
+  },
+  "license": "MIT"
+}

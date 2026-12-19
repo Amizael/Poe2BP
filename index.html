@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Poe2BP — Path of Exile 2 Build Planner & Analyzer</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="data/tree-data.js" defer></script>
+  <script src="data/meta-db.js" defer></script>
+  <script src="data.js" defer></script>
+  <script src="analysis.js" defer></script>
+  <script src="pob-code.js" defer></script>
+  <script src="engine.js" defer></script>
+  <script src="tree-viewer.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">◆</span>
+        <div>
+          <strong>Poe2BP</strong>
+          <small id="char-sub">carregando build…</small>
+        </div>
+      </div>
+
+      <button type="button" class="btn import-trigger" id="open-import-btn">+ Importar Build (PoB2)</button>
+
+      <div class="tablist" role="tablist" aria-label="Seções do Poe2BP" aria-orientation="vertical">
+        <button type="button" role="tab" id="tab-overview" aria-selected="true">Visão geral</button>
+        <button type="button" role="tab" id="tab-tree" aria-selected="false" tabindex="-1">Skill Tree Interativa</button>
+        <button type="button" role="tab" id="tab-next" aria-selected="false" tabindex="-1">O que fazer agora</button>
+        <button type="button" role="tab" id="tab-meta" aria-selected="false" tabindex="-1">Builds Semelhantes &amp; Meta</button>
+        <button type="button" role="tab" id="tab-roadmap" aria-selected="false" tabindex="-1">Progressão &amp; Trade</button>
+        <button type="button" role="tab" id="tab-gear" aria-selected="false" tabindex="-1">Equipamento</button>
+        <button type="button" role="tab" id="tab-gems" aria-selected="false" tabindex="-1">Gemas &amp; Links</button>
+        <button type="button" role="tab" id="tab-sim" aria-selected="false" tabindex="-1">Simulador de Upgrade</button>
+        <button type="button" role="tab" id="tab-docs" aria-selected="false" tabindex="-1">PoE2DB &amp; Patch Notes</button>
+        <button type="button" role="tab" id="tab-pob" aria-selected="false" tabindex="-1">Importar / Exportar PoB</button>
+      </div>
+
+      <div class="saved-builds-box">
+        <label class="field">Builds salvas
+          <select id="saved-builds-sel" aria-label="Selecionar build salva"></select>
+        </label>
+      </div>
+
+      <p class="side-foot">PoE 2 · 1.0 Conquerors of Wraeclast · <a id="ninja-link" href="#" target="_blank" rel="noopener">perfil</a></p>
+    </aside>
+
+    <main class="panels">
+      <section role="tabpanel" aria-labelledby="tab-overview" tabindex="0"><div class="panel" id="p-overview"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-tree" hidden><div class="panel" id="p-tree"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-next" hidden><div class="panel" id="p-next"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-meta" hidden><div class="panel" id="p-meta"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-roadmap" hidden><div class="panel" id="p-roadmap"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-gear" hidden><div class="panel" id="p-gear"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-gems" hidden><div class="panel" id="p-gems"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-sim" hidden><div class="panel" id="p-sim"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-docs" hidden><div class="panel" id="p-docs"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-pob" hidden><div class="panel" id="p-pob"></div></section>
+    </main>
+  </div>
+</body>
+</html>

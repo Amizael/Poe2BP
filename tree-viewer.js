@@ -99,10 +99,15 @@
               <h3 style="margin:0">Upar a seguir</h3>
               <small class="muted">${analysis.mainTreePoints} pts árvore · ${analysis.ascPoints} pts ${build.ascendancy}</small>
             </div>
-            <span class="pill gold">Grafo Real 1.0</span>
+            <span class="pill gold">${analysis.pobDpsNodes?.length ? "PoB2 Real 1.0" : "Grafo Real 1.0"}</span>
           </div>
-          <p class="muted" style="font-size:.8rem;margin:.3rem 0 .6rem">
-            Clique em uma sugestão para focar e traçar a rota, ou clique duas vezes para adicionar ao seu plano.
+          <div class="tree-filter-tabs" role="group" aria-label="Filtro de recomendações da árvore">
+            <button type="button" class="tree-filter-btn active" data-tree-filter="dps">Foco DPS</button>
+            <button type="button" class="tree-filter-btn" data-tree-filter="ehp">Sobrevivência EHP</button>
+            <button type="button" class="tree-filter-btn" data-tree-filter="anoint">Melhores Anoints</button>
+          </div>
+          <p class="muted" id="tree-filter-hint" style="font-size:.78rem;margin:.15rem 0 .5rem">
+            Clique em uma sugestão para focar e traçar a rota pontilhada, ou clique duas vezes para planejar.
           </p>
           <ol class="next-nodes-list" id="tree-rec-list"></ol>
           <div class="tree-node-inspector" id="tree-inspector">
@@ -389,25 +394,53 @@
       }
     }
 
-    // Lista lateral "Upar a seguir"
+    // Lista lateral "Upar a seguir" com filtros PoB2 (DPS / EHP / Anoints)
+    let activeRecFilter = "dps";
+    const filterHint = container.querySelector("#tree-filter-hint");
+    const filterBtns = [...container.querySelectorAll("[data-tree-filter]")];
+
+    function getActiveRecommendations() {
+      if (activeRecFilter === "ehp") {
+        return analysis.pobEhpNodes?.length
+          ? analysis.pobEhpNodes
+          : (analysis.nextPassives || []).filter((n) => /vida|life|es|evas|def|res|armour|ehp/i.test(`${n.name} ${n.reason}`));
+      }
+      if (activeRecFilter === "anoint") {
+        return analysis.pobAnoints || [];
+      }
+      return analysis.pobDpsNodes?.length ? analysis.pobDpsNodes : (analysis.nextPassives || []);
+    }
+
     function renderRecList() {
-      const recs = analysis.nextPassives || [];
+      const recs = getActiveRecommendations();
+      if (filterHint) {
+        filterHint.textContent = activeRecFilter === "anoint"
+          ? "Instilações (Amuleto Delirium): clique para localizar o notável na árvore (0 pontos gastos)."
+          : "Clique em uma sugestão para focar e traçar a rota pontilhada, ou clique duas vezes para planejar.";
+      }
       if (!recs.length) {
-        recList.innerHTML = `<li class="muted">Nenhuma sugestão próxima encontrada.</li>`;
+        recList.innerHTML = `<li class="muted" style="font-size:.82rem">Nenhuma sugestão disponível neste filtro${activeRecFilter === "anoint" ? " (importe no modo Desktop PoB2 para calcular Anoints)." : "."}</li>`;
         return;
       }
       recList.innerHTML = recs.map((r, idx) => {
-        const via = r.pathNames.length ? `via ${r.pathNames.join(" → ")}` : "adjacente (direto!)";
+        const isAnoint = activeRecFilter === "anoint";
+        const via = isAnoint
+          ? (r.anointEmotions?.length ? `Emoções: ${r.anointEmotions.join(" + ")}` : "Instilação de Amuleto (0 pts)")
+          : (r.pathNames?.length ? `via ${r.pathNames.join(" → ")}` : "adjacente (direto!)");
+        const subLine = isAnoint
+          ? via
+          : `${r.cost} ${r.cost === 1 ? "ponto" : "pontos"}, ${via}`;
+        const unitLbl = activeRecFilter === "ehp" ? " EHP" : " DPS";
         return `
           <li class="next-node-item" data-rec-idx="${idx}" tabindex="0">
             <span class="rec-rank">${idx + 1}</span>
             <div class="rec-body">
               <div class="rec-top">
                 <strong>${r.name}</strong>
-                <span class="rec-gain">+${r.gainPct.toFixed(1).replace(".", ",")}%</span>
+                <span class="rec-gain">+${Number(r.gainPct || 0).toFixed(1).replace(".", ",")}%${unitLbl}</span>
               </div>
-              <div class="rec-sub">${r.cost} ${r.cost === 1 ? "ponto" : "pontos"}, ${via}</div>
-              <div class="rec-why">${r.reason}</div>
+              <div class="rec-sub">${subLine}</div>
+              <div class="rec-why">${r.reason || ""}</div>
             </div>
           </li>
         `;
@@ -416,23 +449,34 @@
       recList.querySelectorAll(".next-node-item").forEach((li) => {
         const rec = recs[+li.dataset.recIdx];
         li.addEventListener("mouseenter", () => {
-          highlightPath = rec.pathIds;
+          highlightPath = activeRecFilter === "anoint" ? [rec.id] : (rec.pathIds || [rec.id]);
           draw();
         });
         li.addEventListener("click", () => {
-          highlightPath = rec.pathIds;
+          highlightPath = activeRecFilter === "anoint" ? [rec.id] : (rec.pathIds || [rec.id]);
           selectedId = rec.id;
           renderInspector(rec.id);
-          fitNodes(rec.pathIds, 2.4);
+          fitNodes(highlightPath.length ? highlightPath : [rec.id], 2.4);
         });
         li.addEventListener("dblclick", () => {
-          rec.pathIds.forEach((pid) => { if (!allocated.has(pid)) planned.add(pid); });
+          if (activeRecFilter === "anoint") return;
+          (rec.pathIds || []).forEach((pid) => { if (!allocated.has(pid)) planned.add(pid); });
           if (onPlanChange) onPlanChange([...planned]);
           renderInspector(rec.id);
           draw();
         });
       });
     }
+
+    filterBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeRecFilter = btn.dataset.treeFilter || "dps";
+        filterBtns.forEach((b) => b.classList.toggle("active", b === btn));
+        highlightPath = [];
+        renderRecList();
+        draw();
+      });
+    });
 
     // Interações de mouse/toque no Canvas
     let dragging = false, moved = false, startX = 0, startY = 0, startCamX = 0, startCamY = 0;
@@ -588,6 +632,17 @@
         resize();
         const ma = [...allocated].filter((id) => T.nodes[id] && !T.nodes[id].a);
         if (width > 320) fitNodes(ma.length ? ma : [...allocated], 1.25);
+      },
+      getHighlightPath: () => [...highlightPath],
+      getActiveFilter: () => activeRecFilter,
+      selectRecommendation: (idx = 0, filterMode = null) => {
+        if (filterMode) {
+          const targetBtn = filterBtns.find((b) => b.dataset.treeFilter === filterMode);
+          if (targetBtn) targetBtn.click();
+        }
+        const itemEl = recList.querySelector(`.next-node-item[data-rec-idx="${idx}"]`);
+        if (itemEl) itemEl.click();
+        return [...highlightPath];
       },
     };
   }

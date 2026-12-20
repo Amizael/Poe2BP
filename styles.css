@@ -65,7 +65,15 @@ h3 { font-size: 1.05rem; }
     border-inline-start: 3px solid var(--gold);
   }
 }
-.side-foot { margin-top: auto; font-size: .78rem; color: var(--muted); }
+.side-foot { margin-top: auto; font-size: .76rem; color: var(--muted); display: flex; flex-direction: column; gap: .35rem; }
+.attribution-line { font-size: .71rem; line-height: 1.35; color: var(--muted); border-top: 1px solid var(--border); padding-top: .45rem; word-break: break-word; }
+.attribution-line code { font-size: .68rem; color: var(--muted); }
+.engine-status-box { display: flex; flex-direction: column; gap: .3rem; }
+.local-builds-list { list-style: none; margin: .5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .45rem; }
+.local-build-row {
+  display: flex; justify-content: space-between; align-items: center; gap: .6rem; flex-wrap: wrap;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: .5rem .75rem;
+}
 
 .panels { padding: 1.4rem 1.8rem 3rem; max-width: 1380px; width: 100%; }
 .panel { display: flex; flex-direction: column; gap: 1rem; }
@@ -254,6 +262,154 @@ details.study p, details.study ul { color: var(--text); margin: .5rem 0 0; font-
 .stage-card { border-inline-start: 3px solid var(--gold); }
 .patch-card.alto { border-inline-start: 3px solid var(--bad); }
 .patch-card.medio { border-inline-start: 3px solid var(--warn); }
+
+/* ---------- Etapa 2: Barra Global de Perfis Duplos, Tree Filters, Ctrl+C & Regex ---------- */
+.context-bar {
+  position: sticky;
+  top: .65rem;
+  z-index: 12;
+  margin-bottom: 1.1rem;
+  padding: .75rem .95rem;
+  background: rgba(23, 19, 15, 0.96);
+  backdrop-filter: blur(8px);
+  border-color: #554229;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .48);
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+}
+.ctx-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+.seg-group {
+  display: inline-flex;
+  background: #100d0a;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.seg-btn {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-radius: 6px;
+  padding: .36rem .72rem;
+  font: inherit;
+  font-size: .83rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.seg-btn:hover { color: var(--text); }
+.seg-btn.active {
+  background: var(--gold);
+  color: #1a1208;
+}
+.ctx-selectors {
+  display: flex;
+  gap: .65rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ctx-selectors label {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  font-size: .8rem;
+  color: var(--muted);
+}
+.ctx-selectors select {
+  width: auto;
+  min-width: 170px;
+  max-width: 260px;
+  padding: .28rem .48rem;
+  font-size: .82rem;
+}
+.ctx-overrides {
+  border-top: 1px dashed var(--border);
+  padding-top: .45rem;
+  font-size: .8rem;
+}
+.ctx-overrides summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 500;
+  user-select: none;
+}
+.ctx-overrides summary:hover { color: var(--gold); }
+.override-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem .9rem;
+  margin-top: .45rem;
+}
+.override-grid label {
+  display: inline-flex;
+  align-items: center;
+  gap: .32rem;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.tree-filter-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  background: #100d0a;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 3px;
+  margin: .45rem 0 .5rem;
+}
+.tree-filter-btn {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-radius: 5px;
+  padding: .3rem .35rem;
+  font: inherit;
+  font-size: .75rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+.tree-filter-btn:hover { color: var(--text); }
+.tree-filter-btn.active {
+  background: var(--surface-2);
+  color: var(--gold);
+  box-shadow: 0 0 0 1px #6a5025 inset;
+}
+
+.chip.zero-boss {
+  background: #331414;
+  border-color: #8f342a;
+  color: #ffb4ab;
+  font-weight: 600;
+}
+
+.regex-box {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  flex-wrap: wrap;
+  background: #0a0908;
+  border: 1px solid #554229;
+  border-radius: 8px;
+  padding: .55rem .75rem;
+  margin-top: .45rem;
+}
+.regex-box code {
+  flex: 1 1 240px;
+  font: 600 .92rem/1.4 ui-monospace, Consolas, monospace;
+  color: #8ef0a7;
+  word-break: break-all;
+}
 
 @media (max-width: 1020px) {
   .tree-workspace { grid-template-columns: 1fr; }

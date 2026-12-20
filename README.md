@@ -1,26 +1,33 @@
-# Poe2BP — Path of Exile 2 Build Planner & Analyzer
+# Poe2BP — Path of Exile 2 Desktop Build Planner & AI Consultant
 
-Aplicação web interativa de **análise, planejamento e estudo de builds** para **Path of Exile 2** (*1.0 — Conquerors of Wraeclast*), com motor de importação nativa de códigos do **Path of Building 2 (PoB2)** e grafo completo da **Skill Tree oficial (4.998 nós)**.
+Aplicativo **Desktop Windows auto-atualizável** e planejador interativo de builds para **Path of Exile 2** (*1.0 — Conquerors of Wraeclast*), alimentado pela matemática determinística real do **`poe2brain` (Headless Path of Building 2 LuaJIT + SQLite FTS5 1.0)** e por um **Consultor de Build com IA (Gemini BYOK)** de baixíssimo consumo de tokens.
 
-## Funcionalidades
+> **Licença & Créditos (`GPL-3.0-only`):**  
+> Based on poe2brain by lifan-builds (https://github.com/lifan-builds/poe2brain)  
+> Distribuído sob a licença **GNU General Public License v3.0 only (`GPL-3.0-only`)** — consulte [LICENSE](LICENSE) e [ATTRIBUTION.md](ATTRIBUTION.md).  
+> *Estritamente fora do jogo (conformidade total com os Termos de Uso da GGG: zero `POESESSID`, zero leitura de memória, zero OCR ou automação de cliques).*
 
-- **Importador Universal PoB2 (`DecompressionStream` no navegador):** Cole qualquer código exportado do *Path of Building 2*, *poe.ninja* ou *Mobalytics* para decodificar XML, atributos, itens, encantamentos *Bonded* de runas, skills/supports e todos os IDs da árvore de passivas instantaneamente.
-- **Skill Tree Interativa em Canvas (4.998 nós oficiais 1.0):**
-  - Pan, zoom no cursor, busca instantânea por nome/modificador, alternância de ilha de Ascendência e planejamento de nós com clique.
-  - **Algoritmo "Upar a seguir" (BFS no grafo real):** Varre todos os notáveis alcançáveis em até 4 pontos a partir dos seus nós atuais, ranqueia por eficiência para a sua build e desenha a rota pontilhada ao clicar.
-- **Diagnóstico Automático & Plano de Ação:** Avalia resistências, EHP, Max Hit por elemento, recompensas de campanha faltantes, sinergias específicas (ex.: *Hollow Palm Technique*, *Way of the Stonefist*, *Subterfuge Mask*, *Resonance*) e conflitos de árvore.
-- **Comparação com Builds Semelhantes & Meta:** Cruza seus números, keystones e notáveis com variantes do *poe.ninja*, *Mobalytics* e *Maxroll* (Campanha/Early Maps, Endgame CI + *Runic Meridians* e alternativas).
-- **Roteiro de Progressão & Filtros de Trade:** Fases de evolução por orçamento + buscas recomendadas para o Trade oficial do PoE 2.
-- **Simulador de Upgrade:** Teste trocas de itens (com presets rápidos de Peitoral Híbrido e Cinto) e veja o delta de DPS estimado, Vida, Resistências e bônus de *Hollow Palm*.
-- **Documentação PoE2DB & Patch Notes (1.0 → 1.0.0c):** Explicações mecânicas detalhadas e impacto das notas de atualização na sua progressão.
+## Funcionalidades Principais
 
-## Como executar localmente
+- **Motor Determinístico Headless PoB2 (`poe2brain v0.10.0`):** Calcula stats brutos vs. sustentáveis para todas as 10 classes e 27 Ascendancies do PoE 2 `1.0`, auditando Charms/buffs inflados, recompensas permanentes de campanha pendentes, gargalos de Spirit, margens de atributo e alertas mecânicos do patch `1.0.0` / `1.0.0c`.
+- **Perfis Duplos (`Clear / Mapas` vs. `Single-Target / Pinnacle Boss`):** Mantém slots independentes sincronizados no daemon PoB2 para comparar instantaneamente o desempenho da sua skill de limpeza de mapas contra sua rotação real em chefes Pinnacle.
+- **Skill Tree Interativa em Canvas (4.998 nós oficiais 1.0):** Rankings exatos de passivas (`Foco DPS`, `Foco Sobrevivência EHP` e `Melhores Anoints`) calculados no PoB2 com rota pontilhada real no grafo.
+- **Gemas, Simulador `Ctrl+C` & Trade2:** Contribuição percentual medida de cada suporte equipado, Top 3 swaps testados no PoB2, avaliação de qualquer item copiado do jogo (`Ctrl+C`) antes de comprar e curadoria Top-K do Trade oficial + Regex (`<= 50` chars) de Waystones seguras.
+- **Consultor IA (Gemini BYOK — Interactions API):** Cole sua `GEMINI_API_KEY` gratuita do Google AI Studio (`%LOCALAPPDATA%\Poe2BP\user_config.json`) para conversar com um consultor que aciona 5 ferramentas reais no PoB2 (`gemini-4-hydrogen` / `gemini-3.5-flash-lite` / `gemini-4-argon` / `gemini-4-carbon`) e atualiza toda a interface ao vivo. 100% do app funciona offline/sem chave.
+- **Mini-Launcher Nativo (`Poe2BP-Launcher.exe`):** Executável único (~3–5 MB) que isola `uv`, Python 3.12, cache do PoB2 e código em `%LOCALAPPDATA%\Poe2BP\` com auto-update rápido via GitHub preservando suas chaves e builds salvas.
 
-Não requer dependências externas nem etapa de build. Você pode abrir `index.html` diretamente no navegador ou subir um servidor local:
+## Como executar em modo desenvolvimento
+
+Com [`uv`](https://docs.astral.sh/uv/) instalado no Windows (Python 3.12+):
 
 ```powershell
 cd C:\Users\amizael\Documents\repositorios\Poe2BP
-npx http-server -p 5173 -c-1
+uv sync
+uv run python -m backend.main
 ```
 
-Depois acesse `http://127.0.0.1:5173`.
+Para modo estático/offline apenas no navegador (fallback heurístico `engine.js`):
+
+```powershell
+npx http-server -p 5173 -c-1
+```

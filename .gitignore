@@ -1,4 +1,14 @@
 node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
 .DS_Store
 Thumbs.db
 *.log
+user_config.json
+saved_builds.json
+launcher/*.exe
+launcher/*.pdb
+dist/
+build/

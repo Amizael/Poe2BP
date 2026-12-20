@@ -41,16 +41,26 @@
         <button type="button" role="tab" id="tab-pob" aria-selected="false" tabindex="-1">Importar / Exportar PoB</button>
       </div>
 
+      <div class="engine-status-box" id="desktop-engine-box">
+        <span class="pill" id="desktop-engine-status">Verificando motor…</span>
+      </div>
+
       <div class="saved-builds-box">
         <label class="field">Builds salvas
           <select id="saved-builds-sel" aria-label="Selecionar build salva"></select>
         </label>
       </div>
 
-      <p class="side-foot">PoE 2 · 1.0 Conquerors of Wraeclast · <a id="ninja-link" href="#" target="_blank" rel="noopener">perfil</a></p>
+      <footer class="side-foot">
+        <div>PoE 2 · 1.0 Conquerors of Wraeclast · <a id="ninja-link" href="#" target="_blank" rel="noopener">perfil</a></div>
+        <div class="attribution-line">
+          Based on <a href="https://github.com/lifan-builds/poe2brain" target="_blank" rel="noopener">poe2brain</a> by lifan-builds (<code>https://github.com/lifan-builds/poe2brain</code>) · GPL-3.0-only
+        </div>
+      </footer>
     </aside>
 
     <main class="panels">
+      <div class="context-bar card" id="combat-context-bar" hidden></div>
       <section role="tabpanel" aria-labelledby="tab-overview" tabindex="0"><div class="panel" id="p-overview"></div></section>
       <section role="tabpanel" aria-labelledby="tab-tree" hidden><div class="panel" id="p-tree"></div></section>
       <section role="tabpanel" aria-labelledby="tab-next" hidden><div class="panel" id="p-next"></div></section>

@@ -1,13 +1,12 @@
-// Dados do personagem extraídos do poe.ninja (snapshot).
-// Para atualizar: edite este arquivo ou peça para o agente re-extrair do poe.ninja.
+// Dados da build de demonstração offline (fallback inicial caso nenhuma build salva exista ainda).
 window.CHAR = {
-  name: "Sumemo_s",
-  account: "DukeOloko#7892",
+  name: "Build Demo (Martial Artist)",
+  account: "Demonstração Offline",
   ascendancy: "Martial Artist (Monk)",
   level: 56,
   league: "Conquerors of Wraeclast",
-  source: "https://poe.ninja/poe2/profile/DukeOloko-7892/conquerorsofwraeclast/character/Sumemo_s",
-  snapshot: "2026-12-18",
+  source: "",
+  snapshot: "PoE 2 · 1.0",
 
   stats: {
     life: 912, es: 380, mana: 658, spirit: 60,

@@ -141,6 +141,124 @@ def _stats_to_ui_dict(st: BuildStats, raw_pob_stats: Mapping[str, Any] | None = 
     }
 
 
+_CLEAR_SUPPORT_KEYWORDS: tuple[str, ...] = (
+    "fork",
+    "chain",
+    "ricochet",
+    "pierce",
+    "scattershot",
+    "multiple projectiles",
+    "volley",
+    "magnified area",
+    "nova projectiles",
+    "unleash",
+    "proliferation",
+    "splinter",
+    "ancestral call",
+    "devastate",
+)
+
+_ANTI_CLEAR_SUPPORT_KEYWORDS: tuple[str, ...] = (
+    "concentrated area",
+    "concentrated effect",
+    "hourglass",
+)
+
+_BOSS_SUPPORT_KEYWORDS: tuple[str, ...] = (
+    "concentrated area",
+    "concentrated effect",
+    "window of opportunity",
+    "supercritical",
+    "heavy swing",
+    "execute",
+    "execution",
+    "exploit weakness",
+    "close combat",
+    "elemental focus",
+)
+
+_CLEAR_SKILL_HINTS: tuple[str, ...] = (
+    "ice shot",
+    "lightning arrow",
+    "spiral volley",
+    "split arrow",
+    "poisonburst arrow",
+    "escape shot",
+    "galvanic shards",
+    "spark",
+    "arc",
+    "ice nova",
+    "glacial cascade",
+    "shattering palm",
+    "wave of frost",
+    "contagion",
+    "sweep",
+    "leap slam",
+    "stampede",
+    "shield charge",
+    "boneshatter",
+)
+
+_BOSS_PRIMARY_SKILL_HINTS: tuple[str, ...] = (
+    "snipe",
+    "rain of arrows",
+    "stormcaller arrow",
+    "magnetic salvo",
+    "tornado shot",
+    "shockburst rounds",
+    "high velocity rounds",
+    "plasma blast",
+    "bonestorm",
+    "comet",
+    "flameblast",
+    "perfect strike",
+    "hammer of the gods",
+    "supercharged slam",
+    "whirling assault",
+)
+
+_SETUP_COMBO_SKILL_HINTS: tuple[str, ...] = (
+    "blazing vortex",
+    "tempest bell",
+    "orb of storms",
+    "solar orb",
+    "frost bomb",
+    "vine arrow",
+    "flame wall",
+    "eye of winter",
+    "tornado",
+)
+
+
+def _is_clear_utility_support(gem_name: str) -> bool:
+    low = (gem_name or "").strip().lower()
+    return any(k in low for k in _CLEAR_SUPPORT_KEYWORDS)
+
+
+def _is_anti_clear_support(gem_name: str) -> bool:
+    low = (gem_name or "").strip().lower()
+    return any(k in low for k in _ANTI_CLEAR_SUPPORT_KEYWORDS)
+
+
+def _infer_skill_group_role(skill_name: str, supports: Sequence[str], source_item: str | None = None) -> str:
+    low_sk = (skill_name or "").strip().lower()
+    if not low_sk or "mark" in low_sk or "curse" in low_sk or low_sk.startswith(_UTILITY_SKILL_PREFIXES):
+        return "utility"
+    if source_item and str(source_item).startswith("Tree:"):
+        return "utility"
+    if any(k in low_sk for k in _SETUP_COMBO_SKILL_HINTS):
+        return "combo"
+    sup_low = " | ".join(s.lower() for s in supports)
+    has_clear_sup = any(k in sup_low for k in _CLEAR_SUPPORT_KEYWORDS)
+    has_boss_sup = any(k in sup_low for k in ("concentrated area", "concentrated effect", "window of opportunity"))
+    if has_boss_sup or any(k in low_sk for k in _BOSS_PRIMARY_SKILL_HINTS):
+        if not has_clear_sup:
+            return "boss"
+    if has_clear_sup or any(k in low_sk for k in _CLEAR_SKILL_HINTS):
+        return "clear"
+    return "hybrid"
+
+
 def _extract_skill_groups_meta(skills_dict: Mapping[str, Any]) -> list[dict[str, Any]]:
     groups = skills_dict.get("socketGroups") or skills_dict.get("groups") or []
     result: list[dict[str, Any]] = []
@@ -172,6 +290,8 @@ def _extract_skill_groups_meta(skills_dict: Mapping[str, Any]) -> list[dict[str,
                 active_qual = int(g.get("quality") or 0)
         if not active_name:
             continue
+        src_item = grp.get("sourceItemName")
+        inferred_role = _infer_skill_group_role(active_name, supports, str(src_item or ""))
         result.append(
             {
                 "group_index": idx,
@@ -183,56 +303,93 @@ def _extract_skill_groups_meta(skills_dict: Mapping[str, Any]) -> list[dict[str,
                 "weapon_set": str(grp.get("weaponSet") or "Both"),
                 "is_main": bool(grp.get("isMainSkill")),
                 "include_in_full_dps": bool(grp.get("includeInFullDPS")),
-                "source_item": grp.get("sourceItemName"),
+                "source_item": src_item,
+                "inferred_role": inferred_role,
             }
         )
     return result
 
 
-def _format_support_report(rep: Any) -> dict[str, Any]:
+def _format_support_report(rep: Any, *, profile_role: Literal["boss", "clear"] = "boss") -> dict[str, Any]:
     if rep is None:
-        return {"skill_name": "", "group_index": 1, "current_impacts": [], "top_swaps": []}
+        return {"skill_name": "", "group_index": 1, "profile_role": profile_role, "current_impacts": [], "top_swaps": []}
     d = rep.model_dump(mode="json") if hasattr(rep, "model_dump") else dict(rep)
-    impacts = [
-        {
-            "slot": int(imp.get("support_slot") or 0),
-            "name": str(imp.get("name") or ""),
-            "dps_contribution_pct": round(float(imp.get("dps_contribution_pct") or 0.0), 1),
-            "dps_loss_pct": round(float(imp.get("dps_loss_pct") or 0.0), 1),
-            "is_weakest": bool(imp.get("is_weakest")),
-            "zero_impact": abs(float(imp.get("dps_contribution_pct") or 0.0)) < 0.15,
-        }
-        for imp in (d.get("current_support_impacts") or [])
-    ]
+    impacts = []
+    for imp in (d.get("current_support_impacts") or []):
+        g_name = str(imp.get("name") or "")
+        pct = round(float(imp.get("dps_contribution_pct") or 0.0), 1)
+        is_clear_util = _is_clear_utility_support(g_name)
+        raw_zero = abs(pct) < 0.15
+        # No perfil Clear, suportes de cobertura (Fork/Chain/Ricochet/Pierce/AoE) são essenciais e NÃO devem ser marcados como "0% erro"!
+        effective_zero = raw_zero and not (profile_role == "clear" and is_clear_util)
+        role_note = ""
+        if is_clear_util and profile_role == "clear":
+            role_note = "Cobertura de tela / múltiplos alvos (essencial para Clear)"
+        elif is_clear_util and profile_role == "boss" and raw_zero:
+            role_note = "Gema de Clear: não adiciona dano contra alvo único (Boss)"
+        impacts.append(
+            {
+                "slot": int(imp.get("support_slot") or 0),
+                "name": g_name,
+                "dps_contribution_pct": pct,
+                "dps_loss_pct": round(float(imp.get("dps_loss_pct") or 0.0), 1),
+                "is_weakest": bool(imp.get("is_weakest")) and not (profile_role == "clear" and is_clear_util),
+                "is_clear_utility": is_clear_util,
+                "zero_impact": effective_zero,
+                "role_note": role_note,
+            }
+        )
+
     swaps = []
-    for cand in (d.get("candidates") or [])[:5]:
+    for cand in (d.get("candidates") or [])[:10]:
         if cand.get("already_socketed"):
             continue
+        cand_name = str(cand.get("name") or "")
+        rep_gem = str(cand.get("replaces_gem") or "") or None
+        # Proteção de Clear: nunca recomendar remover Fork/Chain/Ricochet/AoE nem colocar Concentrated Area na skill de Clear!
+        if profile_role == "clear":
+            if _is_anti_clear_support(cand_name):
+                continue
+            if rep_gem and _is_clear_utility_support(rep_gem) and not _is_clear_utility_support(cand_name):
+                continue
+        dps_pct = round(float(cand.get("dps_pct") or 0.0), 1)
+        mana_ok = bool(cand.get("mana_sustainable_after", True))
+        attr_ok = bool(cand.get("attributes_met_after", True))
+        target_lbl = "em Mapas (Clear)" if profile_role == "clear" else "contra Boss (Alvo Único)"
+        why_txt = (
+            f"Aumenta o dano real {target_lbl} em +{dps_pct}%"
+            + (f" substituindo {rep_gem} (que entregava menos multiplicador direto)." if rep_gem else " ocupando o engaste livre.")
+            + ("" if mana_ok else " Atenção: eleva o custo de mana.")
+            + ("" if attr_ok else " Requer ajustar atributos para equipar.")
+        )
         swaps.append(
             {
-                "name": str(cand.get("name") or ""),
-                "replaces_gem": cand.get("replaces_gem"),
+                "name": cand_name,
+                "replaces_gem": rep_gem,
+                "profile_role": profile_role,
                 "is_lineage": bool(cand.get("is_lineage")),
                 "lineage_conflict_skill": cand.get("lineage_conflict_skill"),
                 "dps_before": round(float(cand.get("dps_before") or 0.0), 1),
                 "dps_after": round(float(cand.get("dps_after") or 0.0), 1),
                 "dps_delta": round(float(cand.get("dps_delta") or 0.0), 1),
-                "dps_pct": round(float(cand.get("dps_pct") or 0.0), 1),
+                "dps_pct": dps_pct,
                 "mana_cost_before": round(float(cand.get("mana_cost_before") or 0.0), 1),
                 "mana_cost_after": round(float(cand.get("mana_cost_after") or 0.0), 1),
-                "mana_sustainable_after": bool(cand.get("mana_sustainable_after", True)),
-                "attributes_met_after": bool(cand.get("attributes_met_after", True)),
+                "mana_sustainable_after": mana_ok,
+                "attributes_met_after": attr_ok,
+                "why": why_txt,
             }
         )
     return {
         "skill_name": str(d.get("active_skill_label") or ""),
         "group_index": int(d.get("group_index") or 1),
+        "profile_role": profile_role,
         "supports_full": bool(d.get("supports_full")),
         "max_support_sockets": int(d.get("max_support_sockets") or 5),
         "current_supports": list(d.get("current_supports") or []),
         "current_impacts": impacts,
         "top_swaps": swaps[:3],
-        "all_candidates": swaps,
+        "all_candidates": swaps[:6],
     }
 
 
@@ -277,10 +434,13 @@ _UTILITY_SKILL_PREFIXES: tuple[str, ...] = (
 
 def _extract_xml_config_and_alt_groups(
     xml_text: str, default_group: int
-) -> tuple[dict[str, Any], list[int]]:
-    """Parse raw <Config> inputs and rank alternate damaging socket groups in <0.5ms."""
+) -> tuple[dict[str, Any], list[int], int, int]:
+    """Parse raw <Config> inputs, rank alternate damaging socket groups, and auto-detect Clear vs Boss groups in <0.5ms."""
     raw_cfg: dict[str, Any] = {}
     alt_candidates: list[tuple[int, int]] = []
+    auto_clear_grp = default_group
+    auto_boss_grp = default_group
+    scored_groups: list[dict[str, int]] = []
     try:
         root = ET.fromstring(xml_text)
         cfg_el = root.find("./Config")
@@ -321,13 +481,12 @@ def _extract_xml_config_and_alt_groups(
                 ss_list = skills_el.findall("SkillSet")
                 target_ss = ss_list[0] if ss_list else skills_el
 
+            default_sup_count = 0
+            default_role = "hybrid"
             for idx, sk in enumerate(target_ss.findall("Skill"), start=1):
-                if idx == default_group:
-                    continue
                 if sk.attrib.get("enabled", "true").lower() == "false":
                     continue
-                if sk.attrib.get("source"):
-                    continue
+                src_attr = (sk.attrib.get("source") or "").strip()
                 gems = [
                     (g.attrib.get("nameSpec") or "").strip()
                     for g in sk.findall("Gem")
@@ -337,13 +496,62 @@ def _extract_xml_config_and_alt_groups(
                 if not gems:
                     continue
                 lead = gems[0].lower()
+                sups = gems[1:]
+                sup_cnt = len(sups)
+                if idx == default_group:
+                    default_sup_count = sup_cnt
+                    default_role = _infer_skill_group_role(gems[0], sups, src_attr)
+
+                if src_attr:
+                    continue
                 if "mark" in lead or "curse" in lead or lead.startswith(_UTILITY_SKILL_PREFIXES):
                     continue
-                alt_candidates.append((-len(gems), idx))
+                if lead in ("parry", "bow shot", "sword slash", "mirage deadeye", "projected mirage"):
+                    continue
+                if idx != default_group:
+                    alt_candidates.append((-len(gems), idx))
+
+                if sup_cnt < 2:
+                    continue
+                role = _infer_skill_group_role(gems[0], sups, src_attr)
+                if role in ("utility", "combo"):
+                    continue
+
+                sup_low = " | ".join(s.lower() for s in sups)
+                c_score = sup_cnt
+                b_score = sup_cnt
+                if any(k in sup_low for k in _CLEAR_SUPPORT_KEYWORDS):
+                    c_score += 5
+                    b_score -= 4
+                if any(k in lead for k in _CLEAR_SKILL_HINTS):
+                    c_score += 3
+                if any(k in sup_low for k in ("concentrated area", "concentrated effect", "window of opportunity")):
+                    b_score += 6
+                    c_score -= 5
+                if any(k in lead for k in _BOSS_PRIMARY_SKILL_HINTS):
+                    b_score += 5
+                if idx == default_group:
+                    c_score += 1
+                    b_score += 1
+                scored_groups.append(
+                    {"idx": idx, "sup_cnt": sup_cnt, "c_score": c_score, "b_score": b_score}
+                )
+
+            if len(scored_groups) >= 2:
+                best_c = max(scored_groups, key=lambda x: (x["c_score"], x["sup_cnt"]))
+                best_b = max(scored_groups, key=lambda x: (x["b_score"], x["sup_cnt"]))
+                if (
+                    best_c["idx"] != best_b["idx"]
+                    and best_c["sup_cnt"] >= max(3, default_sup_count - 1)
+                    and best_b["sup_cnt"] >= max(3, default_sup_count - 1)
+                    and (default_role in ("clear", "boss") or best_b["b_score"] >= best_b["sup_cnt"] + 5)
+                ):
+                    auto_clear_grp = best_c["idx"]
+                    auto_boss_grp = best_b["idx"]
     except Exception:
         pass
     alt_candidates.sort()
-    return raw_cfg, [idx for _, idx in alt_candidates]
+    return raw_cfg, [idx for _, idx in alt_candidates], auto_clear_grp, auto_boss_grp
 
 
 class PobOrchestrator:
@@ -590,11 +798,16 @@ class PobOrchestrator:
                     1,
                 )
 
-            # Build clean Pinnacle XML for parallel solvers (w1, w2, w3) so they don't repeat audit_build
+            # Build clean Pinnacle XML for parallel solvers (w1, w2, w3) matching full audit_build dewatered state
             pinnacle_clean_xml = _re.sub(
-                r'<Input\s+name="(?:useFrenzyCharges|usePowerCharges|useEnduranceCharges|conditionUsingFlask|conditionChilled|conditionFrozen|conditionShocked|conditionIgnited|conditionColdExposure|conditionFireExposure|conditionLightningExposure)"\s+[^>]*/?>',
+                r'<Input\b[^>]*\bname="(?:useFrenzyCharges|usePowerCharges|useEnduranceCharges|condition\w+|buff\w+|multiplierNearby\w+)"[^>]*/?>',
                 "",
                 slim_xml,
+            )
+            pinnacle_clean_xml = _re.sub(
+                r'(<Slot\b[^>]*\bname="(?:Flask|Charm)\s+\d+"[^>]*?)\s+active="true"',
+                r"\1",
+                pinnacle_clean_xml,
             )
             if 'name="enemyIsBoss"' in pinnacle_clean_xml:
                 pinnacle_xml = _re.sub(
@@ -613,11 +826,18 @@ class PobOrchestrator:
                 pinnacle_xml = pinnacle_clean_xml
 
             canonical_code = pob_code.strip() if (pob_code and pob_code.strip().startswith("eNr")) else encode_xml_to_pob_code(xml_text)
-            pre_clear_group = int(clear_skill_group or xml_default_group)
-            pre_boss_group = int(boss_skill_group or xml_default_group)
+            parsed_raw_cfg, alt_groups, auto_clear_grp, auto_boss_grp = _extract_xml_config_and_alt_groups(
+                xml_text, xml_default_group
+            )
+            pre_clear_group = int(clear_skill_group or auto_clear_grp or xml_default_group)
+            pre_boss_group = int(boss_skill_group or auto_boss_grp or xml_default_group)
+            auto_split_applied = bool(
+                not clear_skill_group
+                and not boss_skill_group
+                and pre_clear_group != pre_boss_group
+            )
             active_overrides = {k: bool(v) for k, v in (boss_overrides or {}).items() if v}
 
-            parsed_raw_cfg, alt_groups = _extract_xml_config_and_alt_groups(xml_text, pre_boss_group)
             alt_grp_1 = next((g for g in alt_groups if g != pre_boss_group), None)
             if pre_clear_group != pre_boss_group:
                 alt_grp_1 = pre_clear_group
@@ -655,19 +875,22 @@ class PobOrchestrator:
                 svc.bridge.call("load_build_xml", params)
 
             def _task_w0() -> dict[str, Any]:
-                # Load once directly into 'boss' and keep 'boss' ACTIVE in w0 RAM on eff_b_grp
+                # Load once directly into 'boss' and capture initial raw stats on xml_default_group before dewater
                 _fast_load_xml(primary, slim_xml, "boss", build_name=inferred_name)
+                initial_xml_raw_stats: BuildStats | None = (
+                    primary.get_stats(slot="boss") if pre_boss_group != xml_default_group else None
+                )
                 primary.clone_slot("boss", "raw", activate=False)
 
                 aud_rep: DewateredAudit = primary.audit_build(
                     slot="boss",
                     apply_dewater=True,
-                    skill_group=boss_skill_group,
+                    skill_group=pre_boss_group if pre_boss_group != xml_default_group else boss_skill_group,
                 )
 
                 def_grp = int(aud_rep.raw_stats.calculated_skill_group or xml_default_group or 1)
-                eff_c_grp = int(clear_skill_group or def_grp)
-                eff_b_grp = int(boss_skill_group or def_grp)
+                eff_c_grp = int(clear_skill_group or pre_clear_group or def_grp)
+                eff_b_grp = int(boss_skill_group or pre_boss_group or def_grp)
 
                 if active_overrides:
                     self._apply_boss_overrides_locked(primary, active_overrides)
@@ -677,6 +900,7 @@ class PobOrchestrator:
 
                 return {
                     "raw_stats": aud_rep.raw_stats,
+                    "initial_xml_raw_stats": initial_xml_raw_stats,
                     "boss_stats": b_stats,
                     "audit": aud_rep,
                     "default_group": def_grp,
@@ -696,19 +920,7 @@ class PobOrchestrator:
                     include_lineage=False,
                     top_n=4,
                 )
-                c_sups = None
-                if pre_clear_group != pre_boss_group:
-                    _fast_load_xml(w1, slim_xml, "w1_clear")
-                    c_sups = w1.rank_support_gems(
-                        slot="w1_clear",
-                        group_index=pre_clear_group,
-                        best_swap=True,
-                        dewater=False,
-                        max_tier=1,
-                        include_lineage=False,
-                        top_n=4,
-                    )
-                return {"boss_sups": b_sups, "clear_sups": c_sups or b_sups, "insp": w1_insp}
+                return {"boss_sups": b_sups, "insp": w1_insp}
 
             def _task_w2() -> dict[str, Any]:
                 _fast_load_xml(
@@ -733,7 +945,18 @@ class PobOrchestrator:
                         top_n=6,
                     )
                 an_nodes = w2.rank_passive_upgrades(slot="w2", mode="anoint", top_n=5)
-                return {"dps_nodes": d_nodes, "anoints": an_nodes}
+                c_sups = None
+                if pre_clear_group != pre_boss_group:
+                    c_sups = w2.rank_support_gems(
+                        slot="w2",
+                        group_index=pre_clear_group,
+                        best_swap=True,
+                        dewater=False,
+                        max_tier=1,
+                        include_lineage=False,
+                        top_n=4,
+                    )
+                return {"dps_nodes": d_nodes, "anoints": an_nodes, "clear_sups": c_sups}
 
             def _task_w3() -> dict[str, Any]:
                 # Load once on w3 already set to alt_grp_1 via mainSocketGroup XML rewrite (zero extra recalc!)
@@ -795,9 +1018,17 @@ class PobOrchestrator:
             self._raw_config_inputs = merged_raw_cfg
 
             dewatered_cfg = dict(merged_raw_cfg)
+            for k_cfg in list(dewatered_cfg.keys()):
+                k_str = str(k_cfg)
+                if _re.match(r"^(?:use(?:Frenzy|Power|Endurance)Charges|condition\w+|buff\w+)$", k_str):
+                    dewatered_cfg[k_cfg] = False
+                elif _re.match(r"^multiplierNearby\w+$", k_str):
+                    dewatered_cfg[k_cfg] = 0
             for sf in audit.stripped_flags or []:
                 if not str(sf.flag).startswith("slot:"):
-                    dewatered_cfg[sf.flag] = sf.sustainable_value
+                    dewatered_cfg[sf.flag] = (
+                        False if sf.sustainable_value is None and isinstance(sf.raw_value, bool) else sf.sustainable_value
+                    )
             dewatered_cfg["enemyIsBoss"] = "Pinnacle"
             self._dewatered_config_inputs = dewatered_cfg
 
@@ -818,7 +1049,9 @@ class PobOrchestrator:
                 self._parked_skill_slots[int(r3["parked_group"])] = (w3, str(r3["parked_slot"]))
 
             boss_stats_obj: BuildStats = r0["boss_stats"]
-            if eff_clear_group != default_group:
+            if eff_clear_group == xml_default_group and r0.get("initial_xml_raw_stats") is not None:
+                clear_stats_obj = r0["initial_xml_raw_stats"]
+            elif eff_clear_group != default_group:
                 c_svc, c_slot = self._get_or_park_skill_worker_locked(eff_clear_group)
                 c_sim = c_svc.bridge.call(
                     "simulate_what_if_fast",
@@ -833,7 +1066,7 @@ class PobOrchestrator:
                 clear_stats_obj = r0["raw_stats"]
 
             res_a = {"anoints": r2["anoints"], "ehp_nodes": r3["ehp_nodes"], "gaps": r3["gaps"], "spirit": r3["spirit"]}
-            res_b = {"boss_sups": r1["boss_sups"], "clear_sups": r1["clear_sups"], "dps_nodes": r2["dps_nodes"]}
+            res_b = {"boss_sups": r1["boss_sups"], "clear_sups": r2["clear_sups"] or r1["boss_sups"], "dps_nodes": r2["dps_nodes"]}
             char_name = (
                 inferred_name
                 or str(char_dict.get("name") or "").strip()
@@ -916,6 +1149,7 @@ class PobOrchestrator:
                     "default_skill_group": default_group,
                     "clear_skill_group": eff_clear_group,
                     "boss_skill_group": eff_boss_group,
+                    "auto_split_applied": auto_split_applied,
                     "clear_weapon_set": clear_ui["weapon_set"],
                     "boss_weapon_set": boss_ui["weapon_set"],
                     "boss_overrides": active_overrides,
@@ -967,8 +1201,8 @@ class PobOrchestrator:
                     ),
                 },
                 "supports": {
-                    "boss": _format_support_report(res_b["boss_sups"]),
-                    "clear": _format_support_report(res_b["clear_sups"]),
+                    "boss": _format_support_report(res_b["boss_sups"], profile_role="boss"),
+                    "clear": _format_support_report(res_b["clear_sups"], profile_role="clear"),
                 },
                 "tree_recommendations": {
                     "dps_nodes": [_format_passive_node(n) for n in res_b["dps_nodes"]],
@@ -1234,11 +1468,11 @@ class PobOrchestrator:
                 fc = self._executor.submit(_rank_c)
                 boss_sups = fb.result(timeout=30.0)
                 clear_sups = fc.result(timeout=30.0)
-                self._active_payload["supports"]["boss"] = _format_support_report(boss_sups)
+                self._active_payload["supports"]["boss"] = _format_support_report(boss_sups, profile_role="boss")
                 self._active_payload["supports"]["clear"] = (
-                    _format_support_report(clear_sups)
+                    _format_support_report(clear_sups, profile_role="clear")
                     if clear_sups is not None
-                    else self._active_payload["supports"]["boss"]
+                    else _format_support_report(boss_sups, profile_role="clear")
                 )
 
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
@@ -1327,8 +1561,11 @@ class PobOrchestrator:
                 else ("TotalEHP" if objective.lower() in ("ehp", "totalehp", "defense") else "balanced")
             )
 
+            from poe2brain.trade.link_builder import Trade2Client, build_trade_url
+
             for sl in slots_to_query:
-                card: dict[str, Any] = {"slot": sl, "objective": norm_metric, "top_picks": []}
+                card: dict[str, Any] = {"slot": sl, "objective": norm_metric, "top_picks": [], "verified_live_url": False}
+                weighted_filter_payload: dict[str, Any] | None = None
                 try:
                     weights = svc.compute_slot_trade_weights(
                         sl,
@@ -1347,9 +1584,42 @@ class PobOrchestrator:
                         }
                         for w in (w_dump.get("weights") or [])[:5]
                     ]
-                    card["trade_url"] = (w_dump.get("trade2_weighted_filter") or {}).get("trade_url")
+                    wf = w_dump.get("trade2_weighted_filter")
+                    if isinstance(wf, dict):
+                        weighted_filter_payload = wf
+                        card["prefilled_url"] = wf.get("trade_url")
                 except Exception as exc:
                     card["weights_note"] = str(exc)
+
+                # Convert weighted query into a short server-verified Trade2 URL (/trade2/search/poe2/<League>/<query_id>)
+                # so pathofexile.com/trade2 never rejects long ?q= URLs with "Failed to load search state"
+                if weighted_filter_payload:
+                    try:
+                        q_raw = weighted_filter_payload.get("query")
+                        q_inner = (
+                            q_raw.get("query")
+                            if isinstance(q_raw, Mapping) and "query" in q_raw
+                            else q_raw
+                        )
+                        sort_obj = (
+                            q_raw.get("sort")
+                            if isinstance(q_raw, Mapping) and isinstance(q_raw.get("sort"), Mapping)
+                            else weighted_filter_payload.get("sort")
+                        )
+                        if isinstance(q_inner, Mapping):
+                            t_client = Trade2Client()
+                            s_resp = t_client.search(
+                                q_inner,
+                                league=DEFAULT_LEAGUE,
+                                securable_only=True,
+                                sort=sort_obj if isinstance(sort_obj, Mapping) else None,
+                            )
+                            if getattr(s_resp, "id", None):
+                                card["trade_url"] = build_trade_url(DEFAULT_LEAGUE, str(s_resp.id))
+                                card["verified_live_url"] = True
+                                card["total_matches"] = getattr(s_resp, "total", None)
+                    except Exception as short_exc:
+                        card["short_url_note"] = str(short_exc)
 
                 # Attempt live Top-K curation when a single slot is requested or budget specified
                 if equip_slot or len(slots_to_query) == 1:
@@ -1365,9 +1635,14 @@ class PobOrchestrator:
                             sort_by_value=True,
                         )
                         l_dump = live_rep.model_dump(mode="json")
-                        if l_dump.get("trade_url") and not card.get("trade_url"):
-                            card["trade_url"] = l_dump["trade_url"]
+                        live_url = str(l_dump.get("trade_url") or "")
+                        if live_url and "?q=" not in live_url and not card.get("verified_live_url"):
+                            card["trade_url"] = live_url
+                            card["verified_live_url"] = True
                         for cand in (l_dump.get("candidates") or [])[:3]:
+                            buy_u = str(cand.get("whisper_or_trade_url") or cand.get("trade_url") or "")
+                            if "?q=" in buy_u and card.get("verified_live_url"):
+                                buy_u = str(card.get("trade_url") or "")
                             card["top_picks"].append(
                                 {
                                     "item_name": cand.get("item_name") or cand.get("base_type") or sl,
@@ -1376,27 +1651,34 @@ class PobOrchestrator:
                                     "dps_pct": round(float(cand.get("full_dps_pct") or 0.0), 1),
                                     "ehp_pct": round(float(cand.get("total_ehp_pct") or 0.0), 1),
                                     "mods": list(cand.get("explicit_mods") or cand.get("mods") or [])[:6],
-                                    "buy_url": cand.get("whisper_or_trade_url") or cand.get("trade_url") or card.get("trade_url"),
+                                    "buy_url": buy_u or card.get("trade_url"),
                                 }
                             )
                     except Exception as live_exc:
                         card["live_note"] = str(live_exc)
 
-                # Fallback link builder if trade_url still empty
-                if not card.get("trade_url"):
+                # Fallback link builder with live=True so we still get a short verified /trade2/search/poe2/<League>/<id> URL
+                if not card.get("trade_url") or "?q=" in str(card.get("trade_url") or ""):
                     try:
                         tl = poe2_trade_link(
                             slot=sl,
                             max_price=max_price_exalted,
                             league=DEFAULT_LEAGUE,
+                            live=True,
                             curate=bool(equip_slot),
                             top_k=3,
                         )
-                        card["trade_url"] = tl.get("trade_url") or tl.get("fallback_search_url") or tl.get("url")
+                        best_u = tl.get("trade_url") or tl.get("fallback_search_url") or tl.get("url")
+                        if best_u:
+                            card["trade_url"] = best_u
+                            card["verified_live_url"] = "?q=" not in str(best_u)
                         if not card["top_picks"] and tl.get("top_picks"):
                             card["top_picks"] = tl["top_picks"][:3]
                     except Exception:
-                        card["trade_url"] = f"https://www.pathofexile.com/trade2/search/poe2/{DEFAULT_LEAGUE.replace(' ', '%20')}"
+                        card["trade_url"] = (
+                            card.get("prefilled_url")
+                            or f"https://www.pathofexile.com/trade2/search/poe2/{DEFAULT_LEAGUE.replace(' ', '%20')}"
+                        )
 
                 trade_cards.append(card)
 

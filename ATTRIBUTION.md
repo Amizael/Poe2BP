@@ -9,7 +9,7 @@ Because `Poe2BP` integrates the `poe2brain` calculation, gamedata, and Path of B
     Based on poe2brain by lifan-builds (https://github.com/lifan-builds/poe2brain)
 
 Copyright (C) 2026 lifan-builds (https://github.com/lifan-builds) — `poe2brain` engine (`GPL-3.0-only`).
-Copyright (C) 2026 Amizael (`https://github.com/Amizael/Poe2BP`) — `Poe2BP` Desktop UI, FastAPI/pywebview Shell, Gemini BYOK Consultant, and Windows Mini-Launcher (`GPL-3.0-only`).
+Copyright (C) 2026 Poe2BP Contributors — `Poe2BP` Desktop UI, FastAPI/pywebview Shell, Gemini BYOK Consultant, and Windows Mini-Launcher (`GPL-3.0-only`).
 
 ## Origin & Non-Endorsement
 

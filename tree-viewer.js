@@ -40,6 +40,8 @@
           // Não desenha linha gigante ligando o centro da classe até a ilha de ascendência
           if (Boolean(n.a) !== Boolean(cn.a)) continue;
           if (n.k === 5 || cn.k === 5) continue;
+          // Filtra conexões de borda externa/portais (>2400 unidades) que cruzam toda a árvore em linha reta
+          if (Math.hypot((n.x || 0) - (cn.x || 0), (n.y || 0) - (cn.y || 0)) > 2400) continue;
           const key = id < cid ? `${id}-${cid}` : `${cid}-${id}`;
           if (seenEdge.has(key)) continue;
           seenEdge.add(key);

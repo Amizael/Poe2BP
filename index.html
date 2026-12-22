@@ -31,16 +31,23 @@
       <button type="button" class="btn secondary import-trigger" id="open-chat-drawer-btn" aria-expanded="false" aria-controls="chat-drawer">✦ Consultor IA (Gemini)</button>
 
       <div class="tablist" role="tablist" aria-label="Seções do Poe2BP" aria-orientation="vertical">
-        <button type="button" role="tab" id="tab-overview" aria-selected="true">Visão geral</button>
-        <button type="button" role="tab" id="tab-tree" aria-selected="false" tabindex="-1">Skill Tree Interativa</button>
-        <button type="button" role="tab" id="tab-next" aria-selected="false" tabindex="-1">O que fazer agora</button>
-        <button type="button" role="tab" id="tab-meta" aria-selected="false" tabindex="-1">Builds Semelhantes &amp; Meta</button>
-        <button type="button" role="tab" id="tab-roadmap" aria-selected="false" tabindex="-1">Progressão &amp; Trade</button>
+        <button type="button" role="tab" id="tab-overview" aria-selected="true">Resumo &amp; Diagnóstico</button>
+        <button type="button" role="tab" id="tab-roadmap" aria-selected="false" tabindex="-1">Upgrades &amp; Trade</button>
         <button type="button" role="tab" id="tab-gear" aria-selected="false" tabindex="-1">Equipamento</button>
-        <button type="button" role="tab" id="tab-gems" aria-selected="false" tabindex="-1">Gemas &amp; Links</button>
-        <button type="button" role="tab" id="tab-sim" aria-selected="false" tabindex="-1">Simulador de Upgrade</button>
-        <button type="button" role="tab" id="tab-docs" aria-selected="false" tabindex="-1">PoE2DB &amp; Patch Notes</button>
-        <button type="button" role="tab" id="tab-pob" aria-selected="false" tabindex="-1">Importar / Exportar PoB</button>
+        <button type="button" role="tab" id="tab-gems" aria-selected="false" tabindex="-1">Gemas (Clear vs. Boss)</button>
+        <button type="button" role="tab" id="tab-tree" aria-selected="false" tabindex="-1">Skill Tree Interativa</button>
+        <button type="button" role="tab" id="tab-pob" aria-selected="false" tabindex="-1">Importar / Trocar Build</button>
+
+        <div class="nav-divider" role="presentation">Em breve</div>
+        <button type="button" role="tab" id="tab-sim" class="tab-soon" data-coming-soon="true" aria-selected="false" tabindex="-1">
+          <span>Simulador de Upgrade</span><span class="soon-tag">Em breve</span>
+        </button>
+        <button type="button" role="tab" id="tab-meta" class="tab-soon" data-coming-soon="true" aria-selected="false" tabindex="-1">
+          <span>Builds Semelhantes</span><span class="soon-tag">Em breve</span>
+        </button>
+        <button type="button" role="tab" id="tab-docs" class="tab-soon" data-coming-soon="true" aria-selected="false" tabindex="-1">
+          <span>Patch Notes &amp; PoE2DB</span><span class="soon-tag">Em breve</span>
+        </button>
       </div>
 
       <div class="engine-status-box" id="desktop-engine-box">
@@ -54,7 +61,7 @@
       </div>
 
       <footer class="side-foot">
-        <div>PoE 2 · 1.0 Conquerors of Wraeclast · <a id="ninja-link" href="#" target="_blank" rel="noopener">perfil</a></div>
+        <div>PoE 2 · 1.0 Conquerors of Wraeclast · <a id="ninja-link" href="#" target="_blank" rel="noopener" hidden>perfil</a></div>
         <div class="attribution-line">
           Based on <a href="https://github.com/lifan-builds/poe2brain" target="_blank" rel="noopener">poe2brain</a> by lifan-builds (<code>https://github.com/lifan-builds/poe2brain</code>) · GPL-3.0-only
         </div>
@@ -64,29 +71,39 @@
     <main class="panels">
       <div class="context-bar card" id="combat-context-bar" hidden></div>
       <section role="tabpanel" aria-labelledby="tab-overview" tabindex="0"><div class="panel" id="p-overview"></div></section>
-      <section role="tabpanel" aria-labelledby="tab-tree" hidden><div class="panel" id="p-tree"></div></section>
-      <section role="tabpanel" aria-labelledby="tab-next" hidden><div class="panel" id="p-next"></div></section>
-      <section role="tabpanel" aria-labelledby="tab-meta" hidden><div class="panel" id="p-meta"></div></section>
       <section role="tabpanel" aria-labelledby="tab-roadmap" hidden><div class="panel" id="p-roadmap"></div></section>
       <section role="tabpanel" aria-labelledby="tab-gear" hidden><div class="panel" id="p-gear"></div></section>
       <section role="tabpanel" aria-labelledby="tab-gems" hidden><div class="panel" id="p-gems"></div></section>
-      <section role="tabpanel" aria-labelledby="tab-sim" hidden><div class="panel" id="p-sim"></div></section>
-      <section role="tabpanel" aria-labelledby="tab-docs" hidden><div class="panel" id="p-docs"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-tree" hidden><div class="panel" id="p-tree"></div></section>
       <section role="tabpanel" aria-labelledby="tab-pob" hidden><div class="panel" id="p-pob"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-sim" hidden><div class="panel" id="p-sim"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-meta" hidden><div class="panel" id="p-meta"></div></section>
+      <section role="tabpanel" aria-labelledby="tab-docs" hidden><div class="panel" id="p-docs"></div></section>
     </main>
 
     <aside class="chat-drawer" id="chat-drawer" aria-label="Consultor IA Gemini" hidden>
+      <div class="chat-resize-handle" id="chat-resize-handle" role="separator" aria-orientation="vertical" aria-label="Arraste para redimensionar o painel do Consultor IA" tabindex="0" title="Arraste para aumentar ou diminuir a largura"></div>
       <header class="chat-head">
         <div>
           <strong style="color:var(--gold)">✦ Consultor PoE 2 (1.0)</strong>
           <small class="muted" id="chat-model-sub">Gemini BYOK · PoB2 Real</small>
         </div>
         <div class="chat-head-actions">
-          <button type="button" class="btn secondary btn-sm" id="btn-open-gemini-key" title="Configurar Chave API e Modelo">⚙ Chave</button>
+          <button type="button" class="btn secondary btn-sm" id="btn-chat-width" title="Alternar tamanho do painel (Compacto / Médio / Amplo)">⇔ Tamanho</button>
+          <button type="button" class="btn secondary btn-sm" id="btn-open-gemini-key" title="Configurar Chave API, Modelo e Cota">⚙ Chave</button>
           <button type="button" class="btn secondary btn-sm" id="btn-reset-chat" title="Limpar conversa atual">↺</button>
           <button type="button" class="btn secondary btn-sm" id="btn-close-chat" aria-label="Fechar painel do consultor">✕</button>
         </div>
       </header>
+
+      <div class="chat-quota-bar" id="chat-quota-box">
+        <div class="quota-top">
+          <span id="chat-quota-summary">Cota Hoje: <b>0 / 250</b> consultas (restam 250)</span>
+          <span class="muted" id="chat-quota-rpm">0 / 10 min</span>
+        </div>
+        <progress class="quota-progress" id="chat-quota-progress" max="100" value="0" aria-label="Percentual da cota diária utilizado"></progress>
+        <div class="quota-sub muted" id="chat-quota-tokens">Tokens hoje: 0 usados · Restam ~250.000 tok/min</div>
+      </div>
 
       <div class="chat-key-banner" id="chat-key-banner" hidden>
         <div>
@@ -99,17 +116,17 @@
       </div>
 
       <div class="chat-quick-chips" id="chat-quick-chips">
-        <button type="button" class="quick-chip" data-quick-prompt="Explicar minha rotação de Clear e Boss e ajustar meus perfis no PoB2">⚔ Explicar minha rotação de Clear e Boss</button>
-        <button type="button" class="quick-chip" data-quick-prompt="Como resolver meus maiores riscos de morte barato usando os dados do PoB2?">🛡 Como resolver meus maiores riscos de morte barato?</button>
-        <button type="button" class="quick-chip" data-quick-prompt="Onde ganhar mais DPS com até 20 Exalted sem quebrar atributos ou resistências?">💰 Onde ganhar mais DPS com até 20 Exalted?</button>
+        <button type="button" class="quick-chip" data-quick-prompt="Analise minha rotação de Clear vs. Boss e ajuste os perfis no PoB2 se houver duas skills diferentes">⚔ Ajustar minha rotação Clear vs. Boss</button>
+        <button type="button" class="quick-chip" data-quick-prompt="Quais são meus 3 upgrades mais urgentes e baratos agora (explicando o porquê com dados do PoB2)?">🛡 Meus 3 upgrades mais urgentes e por quê?</button>
+        <button type="button" class="quick-chip" data-quick-prompt="Qual o melhor slot para eu investir até 20 Exalted agora sem quebrar atributos ou resistências?">💰 Onde investir até 20 Exalted no Trade2?</button>
       </div>
 
       <div class="chat-messages" id="chat-messages" role="log" aria-live="polite"></div>
 
       <form class="chat-form" id="chat-form">
-        <textarea id="chat-input" rows="3" placeholder="Explique sua rotação (ex.: uso Spiral Volley no mapa e Rain of Arrows no boss), cole um item Ctrl+C ou tire dúvidas..."></textarea>
+        <textarea id="chat-input" rows="3" placeholder="Explique sua rotação (ex.: uso Ice Shot no mapa e Snipe/Barrage no boss), cole um item Ctrl+C ou tire dúvidas..."></textarea>
         <div class="chat-form-foot">
-          <span class="token-counter muted" id="chat-token-counter">0 tokens nesta sessão</span>
+          <span class="token-counter muted" id="chat-token-counter">0 tok turno · 0 sessão</span>
           <button type="submit" class="btn btn-sm" id="btn-chat-send">Enviar →</button>
         </div>
       </form>
@@ -119,7 +136,7 @@
   <dialog id="gemini-key-dialog" closedby="any" aria-labelledby="gemini-key-title">
     <div class="dialog-inner">
       <header class="dialog-head">
-        <h2 id="gemini-key-title" style="margin:0;font-size:1.18rem">⚙ Configurar Consultor Gemini (BYOK Local)</h2>
+        <h2 id="gemini-key-title" style="margin:0;font-size:1.18rem">⚙ Configurar Consultor Gemini &amp; Cota</h2>
         <button type="button" class="btn secondary btn-sm" id="btn-close-key-dialog" aria-label="Fechar configuração">✕</button>
       </header>
 
@@ -143,9 +160,22 @@
           </select>
         </label>
 
+        <div class="grid-2" style="gap:.6rem;grid-template-columns:1.3fr 1fr">
+          <label class="field">Plano da sua Conta (para Cota Restante)
+            <select id="cfg-quota-tier">
+              <option value="free">Google AI Studio Gratuito (Free Tier)</option>
+              <option value="tier1">Pay-as-you-go (Tier 1 Pago)</option>
+              <option value="custom">Limite Diário Personalizado</option>
+            </select>
+          </label>
+          <label class="field">Limite Consultas/Dia (Opcional)
+            <input type="number" id="cfg-custom-rpd" min="10" max="100000" step="10" placeholder="Auto pelo plano">
+          </label>
+        </div>
+
         <label style="display:inline-flex;align-items:center;gap:.45rem;font-size:.83rem;cursor:pointer">
           <input type="checkbox" id="cfg-auto-route-lite" checked>
-          Roteamento inteligente: usar <code>gemini-3.5-flash-lite</code> automaticamente em perguntas rápidas de fatos/regex
+          Roteamento inteligente e fallback automático para <code>gemini-3.5-flash-lite</code> em perguntas rápidas ou picos 503
         </label>
       </div>
 

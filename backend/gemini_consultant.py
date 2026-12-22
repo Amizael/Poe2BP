@@ -13,22 +13,24 @@ from google import genai
 
 from backend.config_store import (
     DEFAULT_GEMINI_MODEL,
+    get_gemini_usage_summary,
     load_user_config,
     normalize_gemini_model,
+    record_gemini_usage,
 )
 from backend.pob_orchestrator import BOSS_OVERRIDE_TO_POB_CONFIG, PobOrchestrator
 
 VALID_BOSS_FLAGS: list[str] = list(BOSS_OVERRIDE_TO_POB_CONFIG.keys())
 
 SYSTEM_INSTRUCTION = """Você é o Consultor Especialista de Builds do Poe2BP para Path of Exile 2 (Patch 1.0 Conquerors of Wraeclast / 1.0.0c).
-Responda SEMPRE em Português do Brasil (pt-BR), de forma objetiva, técnica e prática.
+Responda SEMPRE em Português do Brasil (pt-BR), de forma direta ao ponto, amigável e explicando claramente O QUE fazer e POR QUÊ.
 
 REGRAS INEGOCIÁVEIS DE PRECISÃO DETERMINÍSTICA:
 1. PROIBIDO ESTIMAR OU INVENTAR NÚMEROS DE CABEÇA: nunca chute DPS, EHP, porcentagens de ganho, custo de mana, Spirit ou resistências. Todo número citado DEVE vir exatamente do [RESUMO DETERMINÍSTICO POB2 1.0] fornecido ou do retorno de uma das 5 ferramentas conectadas ao daemon Path of Building 2 (PoB2).
-2. REAUDITORIA AO VIVO DE ROTAÇÃO: sempre que o jogador explicar como joga na prática (ex.: qual skill usa para limpar mapas/Clear vs. qual skill usa em Pinnacle Boss/Single-Target, ou como sustenta Frenzy/Power Charges, Freeze para Snipe, Ignite via Weapon Swap, Cold Exposure ou Frascos em Boss), chame IMEDIATAMENTE `configure_combat_profiles` para atualizar a interface inteira do aplicativo ao vivo com os números reais do PoB2.
+2. RESPEITO ABSOLUTO A CLEAR (MAPA) VS. SINGLE-TARGET (BOSS): NUNCA recomende remover gemas de cobertura/área (ex.: Fork, Chain, Ricochet, Pierce, Scattershot, Magnified Area) nem colocar Concentrated Area na skill usada para Clear/Mapas. Se a build tiver duas skills ofensivas distintas, otimize a skill de Clear para limpeza e a skill de Boss para alvo único. Sempre que o jogador explicar sua rotação, chame IMEDIATAMENTE `configure_combat_profiles`.
 3. SIMULAÇÃO ANTES DE RECOMENDAR TROCAS: antes de afirmar quanto uma troca de gema de suporte ou alocação de passivas dará de DPS/EHP (caso ainda não esteja pré-calculada no resumo), chame `simulate_build_change`.
-4. AVALIAÇÃO DE ITENS E TRADE: se o usuário colar o texto de um item do jogo (`Ctrl+C`), chame `evaluate_clipboard_item`. Se pedir upgrades dentro de um orçamento em Exalted ou Regex de Waystones, chame `search_budget_upgrades`.
-5. DÚVIDAS DE MECÂNICA / PATCH 1.0.0c: consulte `lookup_poe2_knowledge` para confirmar regras exatas de gemas, uniques, keystones e notas da 1.0."""
+4. AVALIAÇÃO DE ITENS E LINKS DO TRADE2: se o usuário colar um item (`Ctrl+C`), chame `evaluate_clipboard_item`. Se pedir upgrades no mercado ou Regex, chame `search_budget_upgrades` e formate qualquer link retornado SEMPRE em uma única linha Markdown `[Abrir Busca no PoE 2 Trade2](url)` (nunca quebre linha entre `]` e `(` e nunca cole URLs cruas soltas).
+5. DÚVIDAS DE MECÂNICA / PATCH 1.0.0c: consulte `lookup_poe2_knowledge` para confirmar regras exatas de gemas, uniques e keystones."""
 
 CONSULTANT_TOOLS: list[dict[str, Any]] = [
     {
@@ -390,6 +392,48 @@ class GeminiConsultant:
             self._session_build_gen = -1
             self._last_profile_sig = ""
 
+    def _create_with_overload_fallback(
+        self,
+        client: Any,
+        create_kwargs: dict[str, Any],
+        *,
+        allow_fallback: bool = True,
+    ) -> tuple[Any, str, str | None]:
+        """Call client.interactions.create with graceful fallback on 503 high-demand spikes & friendly 429 errors."""
+        requested_model = str(create_kwargs.get("model") or DEFAULT_GEMINI_MODEL)
+        try:
+            inter = client.interactions.create(**create_kwargs)
+            return inter, requested_model, None
+        except Exception as exc:
+            err_txt = str(exc)
+            low = err_txt.lower()
+            is_overload = any(
+                tok in low
+                for tok in ("503", "service_unavailable", "unavailable", "high demand", "overloaded")
+            )
+            is_quota = any(tok in low for tok in ("429", "resource_exhausted", "quota", "rate limit"))
+            if is_overload and allow_fallback:
+                alt_model = (
+                    "gemini-3.5-flash-lite"
+                    if requested_model != "gemini-3.5-flash-lite"
+                    else "gemini-4-hydrogen"
+                )
+                alt_kwargs = dict(create_kwargs, model=alt_model)
+                try:
+                    inter = client.interactions.create(**alt_kwargs)
+                    note = f"⚡ Servidor {requested_model} com alta demanda — respondido automaticamente via {alt_model}"
+                    return inter, alt_model, note
+                except Exception:
+                    pass
+                raise ValueError(
+                    f"Os servidores do Google Gemini ({requested_model}) estão com pico temporário de demanda (503). Aguarde alguns segundos e tente novamente."
+                ) from exc
+            if is_quota:
+                raise ValueError(
+                    f"Limite de cota atingido para {requested_model} (429). Aguarde ~60 segundos ou alterne para o modelo Ultra-Econômico (gemini-3.5-flash-lite) em '⚙ Chave'."
+                ) from exc
+            raise
+
     def test_connection(self, *, api_key: str | None = None, model: str | None = None) -> dict[str, Any]:
         cfg = load_user_config()
         eff_key = (api_key or "").strip() or cfg["gemini_api_key"]
@@ -397,22 +441,34 @@ class GeminiConsultant:
             raise ValueError("Informe sua GEMINI_API_KEY do Google AI Studio para testar a conexão.")
         eff_model, notice = normalize_gemini_model(model or cfg["gemini_model"])
         client = self._client_factory(eff_key)
-        interaction = client.interactions.create(
-            model=eff_model,
-            input="Responda apenas: OK",
-            system_instruction="Responda apenas com a palavra OK.",
+        interaction, used_model, fb_note = self._create_with_overload_fallback(
+            client,
+            {
+                "model": eff_model,
+                "input": "Responda apenas: OK",
+                "system_instruction": "Responda apenas com a palavra OK.",
+            },
+            allow_fallback=True,
         )
         reply = _extract_output_text(interaction) or "OK"
         usage = _extract_usage_dict(interaction)
+        quota = record_gemini_usage(
+            model=used_model,
+            input_tokens=usage["input_tokens"],
+            output_tokens=usage["output_tokens"],
+            total_tokens=usage["total_tokens"],
+            api_calls=1,
+        )
         res: dict[str, Any] = {
             "ok": True,
-            "model": eff_model,
+            "model": used_model,
             "interaction_id": getattr(interaction, "id", None),
             "reply": reply[:80],
             "usage": usage,
+            "quota": quota,
         }
-        if notice:
-            res["model_notice"] = notice
+        if notice or fb_note:
+            res["model_notice"] = fb_note or notice
         return res
 
     def _execute_local_tool(
@@ -628,8 +684,10 @@ class GeminiConsultant:
             total_input_tokens = 0
             total_output_tokens = 0
             total_tokens = 0
+            api_calls_made = 0
             tool_badges: list[dict[str, Any]] = []
             ui_refresh_required = False
+            allow_fb = bool(cfg.get("auto_route_lite", True))
 
             create_kwargs: dict[str, Any] = {
                 "model": chosen_model,
@@ -640,7 +698,12 @@ class GeminiConsultant:
             if self._previous_interaction_id:
                 create_kwargs["previous_interaction_id"] = self._previous_interaction_id
 
-            interaction = client.interactions.create(**create_kwargs)
+            interaction, active_model, fb_note = self._create_with_overload_fallback(
+                client, create_kwargs, allow_fallback=allow_fb
+            )
+            api_calls_made += 1
+            if fb_note:
+                tool_badges.append({"tool": "fallback", "label": fb_note})
             u0 = _extract_usage_dict(interaction)
             total_input_tokens += u0["input_tokens"]
             total_output_tokens += u0["output_tokens"]
@@ -679,7 +742,7 @@ class GeminiConsultant:
                     )
 
                 next_kwargs: dict[str, Any] = {
-                    "model": chosen_model,
+                    "model": active_model,
                     "input": tool_results_input,
                     "system_instruction": SYSTEM_INSTRUCTION,
                     "tools": CONSULTANT_TOOLS,
@@ -688,7 +751,12 @@ class GeminiConsultant:
                 if prev_id:
                     next_kwargs["previous_interaction_id"] = prev_id
 
-                interaction = client.interactions.create(**next_kwargs)
+                interaction, active_model, fb_note2 = self._create_with_overload_fallback(
+                    client, next_kwargs, allow_fallback=allow_fb
+                )
+                api_calls_made += 1
+                if fb_note2 and not fb_note:
+                    tool_badges.append({"tool": "fallback", "label": fb_note2})
                 un = _extract_usage_dict(interaction)
                 total_input_tokens += un["input_tokens"]
                 total_output_tokens += un["output_tokens"]
@@ -703,10 +771,18 @@ class GeminiConsultant:
                     f"{sorted((ch2.get('boss_overrides') or {}).keys())}"
                 )
 
+            quota_summary = record_gemini_usage(
+                model=active_model,
+                input_tokens=total_input_tokens,
+                output_tokens=total_output_tokens,
+                total_tokens=total_tokens,
+                api_calls=api_calls_made,
+            )
+
             answer_text = _extract_output_text(interaction)
             return {
                 "reply": answer_text,
-                "model_used": chosen_model,
+                "model_used": active_model,
                 "interaction_id": self._previous_interaction_id,
                 "tool_badges": tool_badges,
                 "ui_refresh_required": ui_refresh_required,
@@ -715,7 +791,9 @@ class GeminiConsultant:
                     "input_tokens": total_input_tokens,
                     "output_tokens": total_output_tokens,
                     "total_tokens": total_tokens,
+                    "api_calls": api_calls_made,
                 },
+                "quota": quota_summary,
             }
 
 

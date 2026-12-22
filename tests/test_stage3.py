@@ -143,11 +143,11 @@ def test_stage3_byok_config_lean_digest_and_live_reaudit(tmp_path, monkeypatch) 
         headers = {"X-Poe2BP-Token": token}
 
         # 2) App works 100% without GEMINI_API_KEY; /api/chat cleanly requests key
-        sonoarcoo_code = (Path(__file__).resolve().parent / "fixtures" / "sonoarcoo.pob").read_text(encoding="utf-8").strip()
+        sample_bow_code = (Path(__file__).resolve().parent / "fixtures" / "sample_deadeye_bow.pob").read_text(encoding="utf-8").strip()
         r_an = client.post(
             "/api/analyze",
             headers=headers,
-            json={"pob_code": sonoarcoo_code, "name": "sonoarcoo"},
+            json={"pob_code": sample_bow_code, "name": "DeadeyeBowSample"},
         )
         assert r_an.status_code == 200, r_an.text
         payload = r_an.json()
@@ -164,11 +164,11 @@ def test_stage3_byok_config_lean_digest_and_live_reaudit(tmp_path, monkeypatch) 
         digest = build_compact_digest(payload)
         assert len(digest) <= 3400
         assert "eNr" not in digest
-        assert "sonoarcoo" in digest
+        assert "DeadeyeBowSample" in digest
         assert "Spiral Volley" in digest
         assert "Rain of Arrows" in digest
 
-        # 4) Config saved strictly in %LOCALAPPDATA%/Poe2BP (never inside repo!), masked in API
+        # 4) Config & Quota tier saved strictly in %LOCALAPPDATA%/Poe2BP (never inside repo!), masked in API
         r_cfg = client.post(
             "/api/config",
             headers=headers,
@@ -176,12 +176,16 @@ def test_stage3_byok_config_lean_digest_and_live_reaudit(tmp_path, monkeypatch) 
                 "gemini_api_key": "AIzaSyStage3LocalOnlyTestKey99887766",
                 "gemini_model": "gemini-2.5-flash",  # Legacy model must auto-upgrade to gemini-4-hydrogen
                 "auto_route_lite": True,
+                "quota_tier": "free",
             },
         )
         assert r_cfg.status_code == 200
         cfg_json = r_cfg.json()
         assert cfg_json["has_gemini_api_key"] is True
         assert cfg_json["gemini_model"] == "gemini-4-hydrogen"
+        assert cfg_json["quota"]["tier"] == "free"
+        assert cfg_json["quota"]["daily_request_limit"] == 250
+        assert cfg_json["quota"]["requests_remaining_today"] == 250
         assert "model_notice" in cfg_json
         assert "AIzaSyStage3LocalOnlyTestKey99887766" not in json.dumps(cfg_json)
         assert get_user_config_path().is_file()
@@ -248,12 +252,41 @@ def test_stage3_byok_config_lean_digest_and_live_reaudit(tmp_path, monkeypatch) 
         assert kn_res
         assert "Base PoE 2 1.0" in kn_badge["label"]
 
-        # Switching to a new build resets previous_interaction_id automatically
-        sumemo_xml = Path.home() / ".cache" / "poe2brain" / "pob_slots" / "main.xml"
-        orch.analyze_build(local_xml_path=str(sumemo_xml), name="Sumemo_s")
+        # Verify quota usage & remaining requests were persisted after ping (1 call) + Turn 1 (2 calls) + Turn 2 (1 call) = 4 calls
+        assert chat_t2["quota"]["requests_today"] == 4
+        assert chat_t2["quota"]["requests_remaining_today"] == 246
+        assert chat_t2["quota"]["tokens_today"] > 2000
+
+        # Switching to a new build resets previous_interaction_id automatically (zero cross-build leakage!)
+        monk_code = (Path(__file__).resolve().parent / "fixtures" / "sample_monk_starter.pob").read_text(encoding="utf-8").strip()
+        orch.analyze_build(pob_code=monk_code, name="MonkStarterSample")
         consultant.send_message("Resumo rápido desta nova build?")
         assert "previous_interaction_id" not in fake_res.calls[3]
-        assert "Sumemo_s" in str(fake_res.calls[3]["input"])
+        assert "MonkStarterSample" in str(fake_res.calls[3]["input"])
+
+        # Verify automatic 503 high-demand fallback from gemini-4-hydrogen -> gemini-3.5-flash-lite
+        class _Overloaded503Interactions:
+            def __init__(self) -> None:
+                self.models_tried: list[str] = []
+
+            def create(self, **kw: Any) -> _FakeInteraction:
+                m = str(kw.get("model"))
+                self.models_tried.append(m)
+                if m == "gemini-4-hydrogen":
+                    raise RuntimeError("Error code: 503 - {'error': {'message': 'gemini-4-hydrogen is currently experiencing high demand', 'code': 'service_unavailable'}}")
+                return _FakeInteraction(
+                    id="inter_fb_ok",
+                    steps=[_FakeStep(type="text", text="Respondido via Flash-Lite durante pico 503.")],
+                    output_text="Respondido via Flash-Lite durante pico 503.",
+                    usage=_FakeUsage(input_tokens=300, output_tokens=20, total_tokens=320),
+                )
+
+        fb_res = _Overloaded503Interactions()
+        fb_consultant = GeminiConsultant(orch, client_factory=lambda _k: _FakeGenAIClient(fb_res))  # type: ignore[arg-type]
+        fb_chat = fb_consultant.send_message("Como melhorar meu DPS no boss?")
+        assert fb_res.models_tried == ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]
+        assert fb_chat["model_used"] == "gemini-3.5-flash-lite"
+        assert any(b["tool"] == "fallback" for b in fb_chat["tool_badges"])
 
         # Clear key cleanly
         save_user_config(clear_api_key=True)

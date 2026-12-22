@@ -68,10 +68,18 @@
     if (titleLines.length >= 2) { name = titleLines[0]; base = titleLines[1]; }
     else if (titleLines.length === 1) { name = titleLines[0]; base = titleLines[0]; }
 
-    // Extrai resistências e vida plana dos mods para o simulador e avaliador
-    let fire = 0, cold = 0, lightning = 0, chaos = 0, life = 0, mana = 0, moveSpeed = 0, meleeSkills = 0, spirit = 0, rarityMod = 0;
+    // Extrai resistências, vida, níveis de gema, dano, crítico, velocidade e atributos para leitura humana clara
+    let fire = 0, cold = 0, lightning = 0, chaos = 0, life = 0, mana = 0, moveSpeed = 0, meleeSkills = 0, allSkillLevels = 0, spirit = 0, rarityMod = 0;
+    let str = 0, dex = 0, int = 0, attackCastSpeed = 0, critChanceMod = 0, critDmgMod = 0;
+    const skillLevelLabels = [], offenseHighlights = [];
+    const implicitLines = [], runeLines = [], explicitLines = [];
+
     for (const m of mods) {
       const t = m.text;
+      if (m.isRune) runeLines.push(t);
+      else if (m.isImplicit) implicitLines.push(t);
+      else explicitLines.push(t);
+
       let match;
       if ((match = t.match(/\+(\d+)%\s+to\s+all\s+Elemental\s+Resistances/i))) {
         const v = +match[1]; fire += v; cold += v; lightning += v;
@@ -83,35 +91,61 @@
       if ((match = t.match(/(?:^|Bonded:\s*)\+(\d+)\s+to\s+maximum\s+Life/i))) life += +match[1];
       if ((match = t.match(/(?:^|Bonded:\s*)\+(\d+)\s+to\s+maximum\s+Mana/i))) mana += +match[1];
       if ((match = t.match(/(\d+)%\s+increased\s+Movement\s+Speed/i))) moveSpeed += +match[1];
-      if ((match = t.match(/\+(\d+)\s+to\s+Level\s+of\s+all\s+Melee\s+Skills/i))) meleeSkills += +match[1];
+      if ((match = t.match(/\+(\d+)\s+to\s+Level\s+of\s+all\s+([A-Za-z\s]+?)Skills/i))) {
+        const lv = +match[1];
+        const kind = (match[2] || "").trim();
+        allSkillLevels += lv;
+        if (/melee/i.test(kind)) meleeSkills += lv;
+        skillLevelLabels.push(`+${lv} Nível de Gemas${kind ? ` (${kind})` : ""}`);
+      }
       if ((match = t.match(/\+(\d+)\s+to\s+Spirit/i))) spirit += +match[1];
       if ((match = t.match(/(\d+)%\s+increased\s+Rarity\s+of\s+Items/i))) rarityMod += +match[1];
+      if ((match = t.match(/\+(\d+)\s+to\s+all\s+Attributes/i))) {
+        const v = +match[1]; str += v; dex += v; int += v;
+      }
+      if ((match = t.match(/\+(\d+)\s+to\s+Strength/i))) str += +match[1];
+      if ((match = t.match(/\+(\d+)\s+to\s+Dexterity/i))) dex += +match[1];
+      if ((match = t.match(/\+(\d+)\s+to\s+Intelligence/i))) int += +match[1];
+      if ((match = t.match(/(\d+)%\s+increased\s+(?:Attack|Cast|Skill)\s+Speed/i))) attackCastSpeed += +match[1];
+      if ((match = t.match(/(\d+(?:\.\d+)?)%\s+increased\s+Critical\s+Hit\s+Chance/i)) || (match = t.match(/\+(\d+(?:\.\d+)?)%\s+to\s+Critical\s+Hit\s+Chance/i))) {
+        critChanceMod += +match[1];
+      }
+      if ((match = t.match(/(\d+)%\s+increased\s+Critical\s+Damage\s+Bonus/i)) || (match = t.match(/\+(\d+)%\s+to\s+Critical\s+Damage\s+Bonus/i))) {
+        critDmgMod += +match[1];
+      }
+      if (/Adds\s+\d+\s+to\s+\d+\s+[A-Za-z]+\s+Damage/i.test(t) || /% increased (?:Physical|Elemental|Spell|Projectile|Bow|Cold|Fire|Lightning|Chaos) Damage/i.test(t) || /Gain \d+% of Damage as Extra/i.test(t)) {
+        offenseHighlights.push(t);
+      }
     }
 
-    // Se Fists of Stone (por nível), estima EV/ES caso não impresso no cabeçalho
     const armourSlots = ["Helmet", "Body Armour", "Gloves", "Boots"];
     const armourSlot = armourSlots.includes(slotName);
+    const weaponSlot = slotName === "Weapon 1" || slotName === "Weapon 2";
 
     return {
       rawSlot: slotName,
       slot: ({
         "Weapon 1": "Arma Principal",
-        "Weapon 2": "Off-Hand",
-        "Weapon 1 Swap": "Arma (Set II)",
-        "Weapon 2 Swap": "Off-Hand (Set II)",
+        "Weapon 2": "Mão Secundária / Aljava",
+        "Weapon 1 Swap": "Arma Secundária (Swap)",
+        "Weapon 2 Swap": "Off-Hand Secundária (Swap)",
         "Helmet": "Elmo",
         "Body Armour": "Peitoral",
         "Gloves": "Luvas",
         "Boots": "Botas",
         "Amulet": "Amuleto",
-        "Ring 1": "Anel Esq.",
-        "Ring 2": "Anel Dir.",
+        "Ring 1": "Anel Esquerdo",
+        "Ring 2": "Anel Direito",
         "Belt": "Cinto"
       })[slotName] || slotName,
       name, base, rarity, ilvl, quality, runes,
       mods: mods.map((m) => (m.isRune ? `[Runa] ${m.text}` : m.text)),
-      fire, cold, lightning, chaos, life, mana, moveSpeed, meleeSkills, spirit, rarityMod,
-      itemEv, itemEs, itemArmour, armourSlot
+      implicitLines, runeLines, explicitLines,
+      fire, cold, lightning, chaos, totalEleRes: fire + cold + lightning,
+      life, mana, moveSpeed, meleeSkills, allSkillLevels, skillLevelLabels,
+      spirit, rarityMod, str, dex, int, attackCastSpeed, critChanceMod, critDmgMod,
+      offenseHighlights,
+      itemEv, itemEs, itemArmour, armourSlot, weaponSlot
     };
   }
 
@@ -410,7 +444,7 @@
         rawGain += 1.5; // condicional fraco para skill rápida (5.22 aps)
       } else if (/Power Charge/i.test(statsText) && flags.usesPowerCharges) {
         rawGain += (v * (build.stats.critChance / 100 + 0.12)) * 0.9;
-        reasons.push(`+${v}% Crit Multi ativo com seu loop Combat Frenzy + Resonance`);
+        reasons.push(`+${v}% Dano Crítico ao usar Power Charges`);
         category = "Crítico";
       } else {
         rawGain += (v * (build.stats.critChance / 100 + 0.08)) * 0.75;
@@ -423,7 +457,7 @@
       const m = statsText.match(/(\d+)%\s+increased\s+Critical\s+Hit\s+Chance/i);
       const v = +(m?.[1] || 25);
       rawGain += v * 0.22;
-      reasons.push(`Aumenta consistência de críticos e procs de Life on Crit das luvas`);
+      reasons.push("Aumenta a consistência de acertos críticos");
       category = "Crítico";
     }
 
@@ -551,56 +585,93 @@
     const hasKillerInstinct = allocSet.has("56453");
     const s = build.stats;
 
-    // Classifica cada peça de equipamento dinamicamente
+    // Classifica cada peça de equipamento dinamicamente para QUALQUER classe/arquétipo (zero texto fixo de outra build)
+    const usesCiOrPureEs = s.life <= 1 || (s.es > s.life * 1.8 && s.es >= 2000);
     build.gear.forEach((g) => {
       if (g.rawSlot.includes("Swap")) {
         g.verdict = "ok";
-        g.comment = "Weapon Set II (swap tático). Não afeta as mãos vazias do Hollow Palm no Set I.";
+        g.whyKeep = ["Equipamento do Weapon Set II (usado apenas em rotação secundária / Weapon Swap)."];
+        g.whyUpgrade = [];
+        g.comment = "Equipamento secundário (Weapon Set II). Avalie apenas se sua skill de Boss ou Curse depender deste swap.";
         return;
       }
-      const totalEleRes = g.fire + g.cold + g.lightning;
-      const ilvlGap = build.level - g.ilvl;
+      if (g.rarity === "unique") {
+        g.verdict = "bom";
+        g.whyKeep = ["Item Único (Unique) com mecânica própria para a build."];
+        g.whyUpgrade = g.ilvl && build.level - g.ilvl >= 25 ? ["Verifique apenas se rolagens ou corrupções melhores aumentam seu DPS/defesa."] : [];
+        g.comment = "Item Único equipado intencionalmente na build. Só substitua se quiser mudar a mecânica ou buscar rolagens superiores.";
+        return;
+      }
+
+      const totalEleRes = g.totalEleRes || (g.fire + g.cold + g.lightning);
+      const ilvlGap = build.level - (g.ilvl || build.level);
       let pts = 0;
-      const notes = [];
+      const keepReasons = [];
+      const upgradeReasons = [];
 
-      if (g.life >= 70) pts += 2;
-      else if (g.life >= 40) pts += 1;
-      else notes.push("sem +Vida explícita relevante");
+      if (g.weaponSlot) {
+        if (g.allSkillLevels >= 2) { pts += 3; keepReasons.push(`+${g.allSkillLevels} nível de gemas`); }
+        else if (g.allSkillLevels === 1) { pts += 1; keepReasons.push("+1 nível de gemas"); }
+        if ((g.offenseHighlights?.length || 0) >= 2) { pts += 2; keepReasons.push(`${g.offenseHighlights.length} afixos ofensivos diretos`); }
+        else if ((g.offenseHighlights?.length || 0) === 1) { pts += 1; }
+        else { upgradeReasons.push("poucos multiplicadores de dano na arma/off-hand"); }
+        if (g.attackCastSpeed >= 10) { pts += 1; keepReasons.push(`+${g.attackCastSpeed}% velocidade`); }
+        if (g.critChanceMod > 0 || g.critDmgMod > 0) { pts += 1; keepReasons.push("bônus de crítico"); }
+        if (g.rawSlot === "Weapon 2" && (g.life >= 60 || totalEleRes >= 35 || g.itemEs >= 120)) {
+          pts += 2;
+          keepReasons.push("bons status defensivos/utilitários no off-hand");
+        }
+      } else {
+        if (usesCiOrPureEs) {
+          if (g.itemEs >= 220) { pts += 3; keepReasons.push(`${g.itemEs} Energy Shield local alto`); }
+          else if (g.itemEs >= 100) { pts += 1; keepReasons.push(`${g.itemEs} ES local`); }
+          else if (g.armourSlot) { upgradeReasons.push("pouco Energy Shield para uma build focada em ES"); }
+        } else {
+          if (g.life >= 85) { pts += 2; keepReasons.push(`+${g.life} Vida máxima`); }
+          else if (g.life >= 45) { pts += 1; keepReasons.push(`+${g.life} Vida`); }
+          else { upgradeReasons.push("sem bônus relevante de +Vida máxima"); }
+        }
 
-      if (totalEleRes >= 50) pts += 2;
-      else if (totalEleRes >= 25) pts += 1;
+        if (totalEleRes >= 60) { pts += 3; keepReasons.push(`+${totalEleRes}% resistências elementais somadas`); }
+        else if (totalEleRes >= 30) { pts += 1; keepReasons.push(`+${totalEleRes}% resistências elementais`); }
+        else if (g.rawSlot !== "Weapon 1") { upgradeReasons.push(`resistência elemental baixa (${totalEleRes}%)`); }
 
-      if (g.meleeSkills > 0) { pts += 3; notes.push(`+${g.meleeSkills} Melee Skills (excelente!)`); }
-      if (g.moveSpeed >= 20) pts += 2;
-
-      if (isHollowPalm && g.armourSlot) {
-        if (g.rawSlot === "Body Armour" && (g.itemEv < 450 || g.itemEs < 80)) {
-          pts -= 2;
-          notes.push(`Peitoral só tem ${g.itemEv} EV / ${g.itemEs} ES (base híbrida EV/ES daria muito mais Attack Speed e Crit no Hollow Palm)`);
-        } else if (g.itemEv > 0 && g.itemEs > 0) {
+        if (g.chaos >= 15) { pts += 1; keepReasons.push(`+${g.chaos}% Res. Caos`); }
+        if (g.allSkillLevels > 0) { pts += 3; keepReasons.push(g.skillLevelLabels.join(", ")); }
+        if (g.spirit >= 25) { pts += 2; keepReasons.push(`+${g.spirit} Spirit extra`); }
+        if (g.rawSlot === "Boots") {
+          if (g.moveSpeed >= 25) { pts += 2; keepReasons.push(`+${g.moveSpeed}% velocidade de movimento`); }
+          else { pts -= 1; upgradeReasons.push(g.moveSpeed ? `apenas ${g.moveSpeed}% de movimento nas botas (mire 25–35%)` : "botas sem velocidade de movimento"); }
+        }
+        if ((g.offenseHighlights?.length || 0) > 0 || g.attackCastSpeed > 0 || g.critDmgMod > 0) {
           pts += 1;
+          keepReasons.push("contribui com dano nos acessórios/luvas");
         }
       }
-      if (hasSubterfuge && g.rawSlot === "Helmet" && g.itemEs < 100) {
-        notes.push(`ES baixo (${g.itemEs}) para quem usa Subterfuge Mask (+1 EV por 1 ES no elmo)`);
-      }
-      if (ilvlGap >= 18) {
+
+      if (isHollowPalm && g.armourSlot && g.rawSlot === "Body Armour" && (g.itemEv < 450 || g.itemEs < 80)) {
         pts -= 1;
-        notes.push(`Item Level ${g.ilvl} muito atrasado para o nível ${build.level}`);
+        upgradeReasons.push(`base com ${g.itemEv} EV / ${g.itemEs} ES limita a velocidade/crítico do Hollow Palm`);
+      }
+      if (g.ilvl > 0 && ilvlGap >= 20) {
+        pts -= 1;
+        upgradeReasons.push(`Item Level ${g.ilvl} defasado para o seu nível ${build.level}`);
       }
 
-      if (g.base.includes("Fists of Stone")) {
+      g.whyKeep = keepReasons;
+      g.whyUpgrade = upgradeReasons;
+
+      if (pts >= 4) {
         g.verdict = "bom";
-        g.comment = "Peça forte transformada por Way of the Stonefist (+1 Melee, +10% Qualidade global, Extra Cold e Crit base).";
-      } else if (pts >= 3) {
-        g.verdict = "bom";
-        g.comment = notes.length ? notes.join(" · ") : "Boa combinação de defesas e atributos úteis.";
-      } else if (pts >= 1) {
+        g.comment = keepReasons.length
+          ? `Peça forte: entrega ${keepReasons.join(", ")}.`
+          : "Boa combinação de atributos para a sua build.";
+      } else if (pts >= 2) {
         g.verdict = "medio";
-        g.comment = (notes.join(" · ") || "Peça funcional, mas tem espaço claro para upgrade de Vida/Defesa local.") + ".";
+        g.comment = `${keepReasons.length ? `Entrega ${keepReasons.join(", ")}, mas ` : "Peça funcional, porém "}${upgradeReasons.length ? `pode melhorar (${upgradeReasons.join("; ")})` : "há margem para rolagens mais altas"}.`;
       } else {
         g.verdict = "ruim";
-        g.comment = `Prioridade de troca: ${notes.join(" · ") || "poucos afixos úteis para sua build atual"}.`;
+        g.comment = `Candidato prioritário a upgrade: ${upgradeReasons.join("; ") || "poucos status úteis para o seu personagem atual"}.`;
       }
     });
 
@@ -640,22 +711,23 @@
         coldDef ? `+${coldDef}% Frio` : "",
         lightDef ? `+${lightDef}% Raio` : "",
       ].filter(Boolean).join(", ");
-      const runeTip = lightOver >= 15
-        ? ` Seu Raio tem +${lightOver}% sobrando acima de 75%: trocar as 2 Lesser Storm Runes do peitoral por 1 Runa de Fogo + 1 de Frio já resolve ~20% desse buraco na hora!`
-        : "";
       next.push({
-        title: `Fechar o cap de 75% nas Resistências Elementais (faltam ${missing})`,
-        impact: 3, cost: "barato", tag: "Defesa Crítica",
-        detail: `Com ${s.res.fire}% Fogo e ${s.res.cold}% Frio você recebe até ~80% MAIS dano elemental que um personagem capado em 75%.${runeTip}`
+        title: `Fechar o limite de 75% nas Resistências Elementais (faltam ${missing})`,
+        impact: 3, cost: "barato", tag: "Defesa Urgente",
+        detail: `Estar abaixo de 75% faz você receber muito mais dano elemental em mapas e chefes. Ajuste runas nos soquetes de armadura ou priorize resistências no próximo anel/cinto.`
       });
     }
 
-    const expectedLife = build.level * 24;
-    if (s.life > 1 && s.life < expectedLife) {
+    const expectedLife = build.level * 22;
+    if (!usesCiOrPureEs && s.life > 1 && s.life < expectedLife) {
+      const lowLifeSlots = build.gear
+        .filter((g) => !g.weaponSlot && !g.rawSlot.includes("Swap") && g.rarity !== "unique" && (g.life || 0) < 40)
+        .map((g) => g.slot)
+        .slice(0, 3);
       next.push({
-        title: `Subir Vida máxima de ${s.life} → ${Math.round(expectedLife)}+ (${s.lifeInc}% inc. Life na árvore!)`,
+        title: `Aumentar Vida máxima de ${s.life} → ${Math.round(expectedLife)}+`,
         impact: 3, cost: "barato", tag: "Sobrevivência",
-        detail: `Seu PoB mostra Spec:LifeInc = ${s.lifeInc}% e apenas ${s.life} de Vida (EHP ${s.ehp.toLocaleString("pt-BR")}, Max Hit Físico ${s.maxHit.physical}). Cinto, Amuleto e Anéis têm +224 Mana plana, mas ZERO afixos explícitos de +Vida (só os Bonded das runas). Troque Cinto e Anel Direito primeiro.`
+        detail: `Com ${s.life} de Vida e ${s.es} de ES, golpes físicos ou de caos fortes podem causar morte súbita.${lowLifeSlots.length ? ` Os slots com menos Vida hoje são: ${lowLifeSlots.join(", ")}.` : ""}`
       });
     }
 
@@ -734,10 +806,18 @@
     const badCount = build.gear.filter((g) => g.verdict === "ruim").length;
     const gearScore = Math.max(15, Math.min(95, Math.round(78 - badCount * 11 - Math.max(0, build.level - avgIlvl) * 0.8)));
 
-    // Match de arquétipo na META_DB
+    // Match de arquétipo na META_DB (somente quando há correspondência real forte >= 5; caso contrário usa perfil universal!)
     const archetypes = window.META_DB?.archetypes || [];
-    let matchedArchetype = archetypes[archetypes.length - 1];
-    let bestMatch = -1;
+    const fallbackArch = archetypes.find((a) => a.id === "generic-poe2") || {
+      id: "generic-poe2",
+      name: `${build.ascendancy} (${build.className})`,
+      tier: "PoE 2 · 1.0",
+      summary: "Análise calculada diretamente a partir dos atributos, skills e equipamentos da build atual.",
+      variants: [],
+      progressionRoadmap: [],
+    };
+    let matchedArchetype = fallbackArch;
+    let bestMatch = 4; // exige pelo menos 5 pontos de afinidade real (jamais casa 0 > -1!)
     for (const arch of archetypes) {
       if (arch.id === "generic-poe2") continue;
       let mScore = 0;

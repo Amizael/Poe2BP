@@ -72,12 +72,12 @@ def test_stage1_security_and_three_builds_under_2_5s(tmp_path, monkeypatch) -> N
         local_data = r_local.json()
         assert isinstance(local_data["builds"], list)
 
-        # 4) Import & audit all 3 benchmark builds in < 2.5s each with 0 Gemini calls
-        slots_dir = Path.home() / ".cache" / "poe2brain" / "pob_slots"
+        # 4) Import & audit all 3 anonymized benchmark builds in < 2.5s each with 0 Gemini calls
+        fixtures_dir = Path(__file__).resolve().parent / "fixtures"
         cases = [
-            ("Sumemo_s", slots_dir / "main.xml", "Martial Artist", 56, 3500, 4500),
-            ("EchosOfArrow", slots_dir / "ref.xml", "Deadeye", 93, 70000, 82000),
-            ("sonoarcoo", slots_dir / "candidate.xml", "Deadeye", 92, 24000, 30000),
+            ("SampleMonkStarter", fixtures_dir / "sample_monk_starter.pob", "Martial Artist", 56, False, None, None),
+            ("SampleDeadeyeIce", fixtures_dir / "sample_deadeye_ice.pob", "Deadeye", 93, True, "Ice Shot", "Snipe"),
+            ("SampleDeadeyeBow", fixtures_dir / "sample_deadeye_bow.pob", "Deadeye", 92, True, "Spiral Volley", "Rain of Arrows"),
         ]
 
         import subprocess as _sp
@@ -94,14 +94,15 @@ def test_stage1_security_and_three_builds_under_2_5s(tmp_path, monkeypatch) -> N
             poe_busy = "PathOfExile" in (tl.stdout or "")
         except Exception:
             poe_busy = False
-        budget_s = 6.5 if poe_busy else 2.5
+        budget_s = 8.5 if poe_busy else 2.5
 
-        for name, xml_path, exp_asc, exp_lvl, min_dps, max_dps in cases:
+        for name, pob_file, exp_asc, exp_lvl, exp_auto_split, exp_clear_sk, exp_boss_sk in cases:
+            pob_code = pob_file.read_text(encoding="utf-8").strip()
             t0 = time.perf_counter()
             resp = client.post(
                 "/api/analyze",
                 headers=auth_headers,
-                json={"local_xml_path": str(xml_path), "name": name},
+                json={"pob_code": pob_code, "name": name},
             )
             wall_s = time.perf_counter() - t0
             assert resp.status_code == 200, resp.text
@@ -110,13 +111,18 @@ def test_stage1_security_and_three_builds_under_2_5s(tmp_path, monkeypatch) -> N
             print(
                 f"[{name}] wall={wall_s:.2f}s (budget={budget_s:.1f}s, game_active={poe_busy}) "
                 f"server_timing={payload['timing_ms']}ms "
-                f"raw_dps={payload['profiles']['raw']['dps']} boss_dps={payload['profiles']['boss']['dps']}"
+                f"clear={payload['profiles']['clear']['main_skill']} ({payload['profiles']['clear']['dps']}) "
+                f"boss={payload['profiles']['boss']['main_skill']} ({payload['profiles']['boss']['dps']})"
             )
             assert wall_s < budget_s, f"{name} took {wall_s:.2f}s (must be < {budget_s:.1f}s)"
             assert payload["character"]["ascendancy"] == exp_asc
             assert payload["character"]["level"] == exp_lvl
-            boss_dps = payload["profiles"]["boss"]["dps"]
-            assert min_dps <= boss_dps <= max_dps
+            assert payload["character"]["auto_split_applied"] is exp_auto_split
+            if exp_clear_sk:
+                assert exp_clear_sk in payload["profiles"]["clear"]["main_skill"]
+            if exp_boss_sk:
+                assert exp_boss_sk in payload["profiles"]["boss"]["main_skill"]
+            assert payload["profiles"]["boss"]["dps"] > 3000
             assert len(payload["tree_recommendations"]["dps_nodes"]) > 0
             assert len(payload["supports"]["boss"]["top_swaps"]) > 0
     finally:

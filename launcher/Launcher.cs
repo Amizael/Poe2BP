@@ -20,8 +20,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Poe2BP Launcher")]
 [assembly: AssemblyDescription("Auto-updating isolated launcher for Poe2BP Desktop")]
 [assembly: AssemblyProduct("Poe2BP")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
 
 namespace Poe2BPLauncher
 {

@@ -1,14 +1,10 @@
 {
   "name": "poe2bp",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Path of Exile 2 Desktop Build Planner, Skill Tree Explorer & AI Consultant (powered by poe2brain)",
   "scripts": {
     "start": "uv run python -m backend.main",
     "web": "npx http-server -p 5173 -c-1"
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/Amizael/Poe2BP.git"
   },
   "license": "GPL-3.0-only"
 }

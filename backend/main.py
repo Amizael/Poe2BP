@@ -104,6 +104,9 @@ class SaveConfigRequest(BaseModel):
     gemini_model: str | None = None
     auto_route_lite: bool | None = None
     default_profile: str | None = None
+    quota_tier: str | None = None
+    custom_daily_requests: int | None = None
+    clear_custom_daily_requests: bool = False
 
 
 class ChatMessageRequest(BaseModel):
@@ -309,6 +312,9 @@ def create_app(
             gemini_model=req.gemini_model,
             auto_route_lite=req.auto_route_lite,
             default_profile=req.default_profile,
+            quota_tier=req.quota_tier,
+            custom_daily_requests=req.custom_daily_requests,
+            clear_custom_daily_requests=req.clear_custom_daily_requests,
         )
 
     @app.post("/api/config/test", dependencies=[Depends(require_session_token)])
@@ -563,7 +569,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     if isinstance(p2, dict) and p2.get("hasPobPayload") and p2.get("localBuildsCount", -1) >= 0:
                         result["pob_ready_probe"] = p2
-                        # Probe Stage 2 interactive UI (context bar, compare view, tree dotted route)
+                        # Probe Stage 2 interactive UI (context bar, compare view, tree dotted route, Coming Soon tabs)
                         stage2_probe = window.evaluate_js(
                             """
                             (() => {
@@ -576,13 +582,16 @@ def main(argv: list[str] | None = None) -> int:
                               const tc = window.POE2BP_APP.getTreeController?.();
                               const hiPath = tc ? tc.selectRecommendation(0, 'dps') : [];
                               const ehpFilterOk = tc ? (tc.selectRecommendation(0, 'ehp'), tc.getActiveFilter() === 'ehp') : false;
+                              const comingSoonOk = ['p-sim', 'p-meta', 'p-docs'].every((id) =>
+                                (document.getElementById(id)?.textContent || '').includes('Em breve')
+                              );
                               return {
                                 hasContextBar,
                                 hasCompareTable,
                                 highlightedPathIds: hiPath,
                                 highlightedRouteValid: Array.isArray(hiPath) && hiPath.length >= 2,
                                 ehpFilterOk,
-                                hasCtrlCSim: Boolean(document.querySelector('#eval-item-text')),
+                                comingSoonOk,
                                 jsErrors: window.__POE2BP_JS_ERRORS__ || [],
                                 geminiCalls: window.__POE2BP_GEMINI_CALLS__ || 0,
                               };
@@ -590,7 +599,7 @@ def main(argv: list[str] | None = None) -> int:
                             """
                         )
                         result["stage2_ui_probe"] = stage2_probe
-                        # Probe Stage 3 Consultant drawer & Modern Web Guidance native <dialog>
+                        # Probe Stage 3 & 4 Consultant resizable drawer, quota bar & Modern Web Guidance native <dialog>
                         stage3_probe = window.evaluate_js(
                             """
                             (() => {
@@ -599,6 +608,12 @@ def main(argv: list[str] | None = None) -> int:
                               chatApi.openDrawer();
                               const drawer = document.querySelector('#chat-drawer');
                               const drawerOpen = Boolean(drawer && !drawer.hidden);
+                              const hasResizeHandle = Boolean(document.querySelector('#chat-resize-handle'));
+                              const hasQuotaBar = Boolean(document.querySelector('#chat-quota-progress'));
+                              const wBefore = chatApi.getDrawerWidth?.() || 0;
+                              chatApi.cycleWidthPreset?.();
+                              const wAfter = chatApi.getDrawerWidth?.() || 0;
+                              const resizeWorks = wBefore > 0 && wAfter > 0 && wBefore !== wAfter;
                               const chipCount = document.querySelectorAll('#chat-quick-chips [data-quick-prompt]').length;
                               chatApi.openKeyModal();
                               const dlg = document.querySelector('#gemini-key-dialog');
@@ -609,6 +624,9 @@ def main(argv: list[str] | None = None) -> int:
                               return {
                                 hasChatApi: true,
                                 drawerOpen,
+                                hasResizeHandle,
+                                hasQuotaBar,
+                                resizeWorks,
                                 chipCount,
                                 dialogOpen,
                                 dialogClosed,
@@ -628,10 +646,14 @@ def main(argv: list[str] | None = None) -> int:
                                 isinstance(stage2_probe, dict)
                                 and stage2_probe.get("hasContextBar")
                                 and stage2_probe.get("highlightedRouteValid")
+                                and stage2_probe.get("comingSoonOk")
                             )
                             and bool(
                                 isinstance(stage3_probe, dict)
                                 and stage3_probe.get("drawerOpen")
+                                and stage3_probe.get("hasResizeHandle")
+                                and stage3_probe.get("hasQuotaBar")
+                                and stage3_probe.get("resizeWorks")
                                 and stage3_probe.get("chipCount") == 3
                                 and stage3_probe.get("dialogOpen")
                                 and stage3_probe.get("dialogClosed")

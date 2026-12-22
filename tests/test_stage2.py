@@ -11,7 +11,7 @@ from backend.main import create_app
 from backend.pob_orchestrator import PobOrchestrator
 
 
-def test_stage2_sonoarcoo_profiles_under_150ms_ctrlc_and_trade(tmp_path, monkeypatch) -> None:
+def test_stage2_dual_profiles_under_150ms_clear_role_protection_ctrlc_and_trade(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("POE2BP_DATA_DIR", str(tmp_path / "appdata"))
 
     orch = PobOrchestrator()
@@ -28,18 +28,30 @@ def test_stage2_sonoarcoo_profiles_under_150ms_ctrlc_and_trade(tmp_path, monkeyp
         client = TestClient(app)
         headers = {"X-Poe2BP-Token": token}
 
-        sonoarcoo_pob_file = Path(__file__).resolve().parent / "fixtures" / "sonoarcoo.pob"
-        assert sonoarcoo_pob_file.is_file(), f"Missing benchmark build {sonoarcoo_pob_file}"
-        sonoarcoo_code = sonoarcoo_pob_file.read_text(encoding="utf-8").strip()
+        sample_pob_file = Path(__file__).resolve().parent / "fixtures" / "sample_deadeye_bow.pob"
+        assert sample_pob_file.is_file(), f"Missing benchmark build {sample_pob_file}"
+        sample_code = sample_pob_file.read_text(encoding="utf-8").strip()
 
-        # 1) Load sonoarcoo
+        # 1) Load anonymized Deadeye Bow build -> verify automatic Clear (Spiral Volley) vs Boss (Rain of Arrows) detection!
         r_an = client.post(
             "/api/analyze",
             headers=headers,
-            json={"pob_code": sonoarcoo_code, "name": "sonoarcoo"},
+            json={"pob_code": sample_code, "name": "DeadeyeBowSample"},
         )
         assert r_an.status_code == 200, r_an.text
         initial = r_an.json()
+        assert initial["character"]["auto_split_applied"] is True
+        assert "Spiral Volley" in initial["profiles"]["clear"]["main_skill"]
+        assert "Rain of Arrows" in initial["profiles"]["boss"]["main_skill"]
+
+        # Verify Clear support protection: Ricochet on Clear is protected (never zero_impact, never replaced by Concentrated Area!)
+        clear_sups = initial["supports"]["clear"]
+        ricochet_imp = next((i for i in clear_sups["current_impacts"] if "Ricochet" in i["name"]), None)
+        assert ricochet_imp is not None
+        assert ricochet_imp["is_clear_utility"] is True
+        assert ricochet_imp["zero_impact"] is False
+        assert all("Concentrated Area" not in sw["name"] for sw in clear_sups["top_swaps"])
+        assert all("Ricochet" not in (sw.get("replaces_gem") or "") for sw in clear_sups["top_swaps"])
 
         groups = initial["character"]["skill_groups"]
         spiral_grp = next(g["group_index"] for g in groups if "Spiral Volley" in g["skill_name"])

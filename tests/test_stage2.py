@@ -28,14 +28,15 @@ def test_stage2_sonoarcoo_profiles_under_150ms_ctrlc_and_trade(tmp_path, monkeyp
         client = TestClient(app)
         headers = {"X-Poe2BP-Token": token}
 
-        sonoarcoo_xml = Path.home() / ".cache" / "poe2brain" / "pob_slots" / "candidate.xml"
-        assert sonoarcoo_xml.is_file(), f"Missing benchmark build {sonoarcoo_xml}"
+        sonoarcoo_pob_file = Path(__file__).resolve().parent / "fixtures" / "sonoarcoo.pob"
+        assert sonoarcoo_pob_file.is_file(), f"Missing benchmark build {sonoarcoo_pob_file}"
+        sonoarcoo_code = sonoarcoo_pob_file.read_text(encoding="utf-8").strip()
 
         # 1) Load sonoarcoo
         r_an = client.post(
             "/api/analyze",
             headers=headers,
-            json={"local_xml_path": str(sonoarcoo_xml), "name": "sonoarcoo"},
+            json={"pob_code": sonoarcoo_code, "name": "sonoarcoo"},
         )
         assert r_an.status_code == 200, r_an.text
         initial = r_an.json()
@@ -149,8 +150,11 @@ def test_stage2_sonoarcoo_profiles_under_150ms_ctrlc_and_trade(tmp_path, monkeyp
         )
         assert r_eval.status_code == 200, r_eval.text
         diff = r_eval.json()
-        assert "before" in diff and "after" in diff
-        assert diff["after"]["life"] != diff["before"]["life"]
+        assert diff["equipment_slot"] == "Ring 1"
+        assert "full_dps_before" in diff and "full_dps_after" in diff
+        assert "total_ehp_before" in diff and "total_ehp_after" in diff
+        assert isinstance(diff.get("life_delta"), (int, float))
+        assert isinstance(diff.get("resist_deltas"), dict)
 
         # 5) Trade2 weighted search & <= 50 char safe Waystone Regex (/api/trade-picks)
         r_trade = client.post(

@@ -26,6 +26,18 @@ uv sync
 uv run python -m backend.main
 ```
 
+Para compilar localmente o Mini-Launcher auto-atualizável (`Poe2BP-Launcher.exe`, usando o `csc.exe` nativo do Windows, sem instalar SDK externo):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File launcher/build_launcher.ps1
+```
+
+Para rodar a suíte automatizada completa das 4 etapas (Motor Desktop + Perfis Duplos/Tree/Trade + Consultor Gemini BYOK + Clean-Room Launcher):
+
+```powershell
+uv run pytest -s tests/test_stage1.py tests/test_stage2.py tests/test_stage3.py tests/test_stage4.py
+```
+
 Para modo estático/offline apenas no navegador (fallback heurístico `engine.js`):
 
 ```powershell

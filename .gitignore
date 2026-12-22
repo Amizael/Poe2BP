@@ -9,6 +9,7 @@ Thumbs.db
 user_config.json
 saved_builds.json
 launcher/*.exe
+launcher/*.sha256
 launcher/*.pdb
 dist/
 build/

@@ -1404,8 +1404,6 @@
 
     const renderEvalDiffResult = (res) => {
       if (!res) return "";
-      const b = res.before || {};
-      const a = res.after || {};
       const dRow = (lbl, bv, av, deltaVal, pctVal = null, unit = "") => {
         const d = Number(deltaVal ?? ((av ?? 0) - (bv ?? 0)));
         const cls = Math.abs(d) < 0.05 ? "" : d > 0 ? "delta-pos" : "delta-neg";
@@ -1413,22 +1411,34 @@
           ? ` (${Number(pctVal) > 0 ? "+" : ""}${Number(pctVal).toFixed(1)}%)`
           : "";
         const dTxt = Math.abs(d) < 0.05 ? "–" : `${d > 0 ? "+" : ""}${Math.abs(d) >= 100 ? fmt(d) : d.toFixed(1).replace(".0", "")}${unit}${pctTxt}`;
+        const fmtCell = (v) => (v !== undefined && v !== null ? (Math.abs(v) >= 1000 ? fmt(v) : Math.round(v * 10) / 10) + unit : "–");
         return `<tr>
           <td>${esc(lbl)}</td>
-          <td class="num">${bv !== undefined ? (Math.abs(bv) >= 1000 ? fmt(bv) : Math.round(bv * 10) / 10) + unit : "–"}</td>
-          <td class="num">${av !== undefined ? (Math.abs(av) >= 1000 ? fmt(av) : Math.round(av * 10) / 10) + unit : "–"}</td>
+          <td class="num">${fmtCell(bv)}</td>
+          <td class="num">${fmtCell(av)}</td>
           <td class="num ${cls}" style="font-weight:600">${dTxt}</td>
         </tr>`;
       };
-      const dpsBefore = b.effective_dps ?? b.combined_dps ?? b.full_dps ?? 0;
-      const dpsAfter = a.effective_dps ?? a.combined_dps ?? a.full_dps ?? 0;
-      const warnings = res.warnings || [];
+      const dpsBefore = res.full_dps_before ?? res.total_dps_before ?? 0;
+      const dpsAfter = res.full_dps_after ?? res.total_dps_after ?? 0;
+      const dpsDelta = res.full_dps_delta ?? (dpsAfter - dpsBefore);
+      const dpsPct = res.full_dps_pct ?? res.total_dps_pct ?? 0;
+      const ehpBefore = res.total_ehp_before ?? 0;
+      const ehpAfter = res.total_ehp_after ?? 0;
+      const rDeltas = res.resist_deltas || {};
+      const warnings = [...(res.warnings || [])];
+      if (res.breaks_attrs) warnings.unshift("⚠ BRICK DE ATRIBUTOS: remover o item atual deixará atributos insuficientes para gemas/equipamentos!");
+      if (res.breaks_spirit) warnings.unshift("⚠ BRICK DE SPIRIT: Spirit insuficiente após a troca!");
+      if (res.uncaps_resists) warnings.unshift("⚠ RESISTÊNCIAS ABAIXO DE 75%: esta troca abre buraco nas resistências elementais!");
 
       return `
         <div style="margin-top:.85rem;border-top:1px solid var(--border);padding-top:.75rem">
           <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5rem;align-items:center">
-            <strong style="color:var(--gold)">Resultado Exato no PoB2 (${esc(res.target_slot || lastEvalItemState.slot)})</strong>
-            ${res.dps_per_exalted ? `<span class="pill good">Eficiência: +${fmt(res.dps_per_exalted)} DPS / Exalted</span>` : ""}
+            <strong style="color:var(--gold)">Resultado Exato no PoB2 (${esc(res.equipment_slot || lastEvalItemState.slot)} · ${esc(res.candidate_label || "Candidato")})</strong>
+            <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+              ${res.is_brick ? `<span class="pill bad">⚠ BRICK DETECTADO</span>` : `<span class="pill good">✓ Requisitos Válidos</span>`}
+              ${res.dps_per_exalted ? `<span class="pill gold">Eficiência: ${res.dps_per_exalted > 0 ? "+" : ""}${fmt(res.dps_per_exalted)} DPS / Exalted</span>` : ""}
+            </div>
           </div>
           ${warnings.length ? `<ul style="margin:.4rem 0;padding-inline-start:1.1rem;font-size:.82rem;color:var(--bad)">
             ${warnings.map((w) => `<li>${esc(w)}</li>`).join("")}
@@ -1437,15 +1447,16 @@
             <table>
               <thead><tr><th>Métrica PoB2 Real</th><th class="num">Item Atual</th><th class="num">Item Colado</th><th class="num">Delta Exato</th></tr></thead>
               <tbody>
-                ${dRow("DPS Sustentável", dpsBefore, dpsAfter, res.effective_dps_delta ?? res.full_dps_delta, res.effective_dps_pct ?? res.full_dps_pct)}
-                ${dRow("Total EHP", b.total_ehp ?? 0, a.total_ehp ?? 0, res.total_ehp_delta, res.total_ehp_pct)}
-                ${dRow("Vida Máxima", b.life ?? 0, a.life ?? 0, res.life_delta)}
-                ${dRow("Energy Shield", b.energy_shield ?? 0, a.energy_shield ?? 0, res.energy_shield_delta)}
-                ${dRow("Spirit Livre", b.spirit_unreserved ?? 0, a.spirit_unreserved ?? 0, (a.spirit_unreserved ?? 0) - (b.spirit_unreserved ?? 0))}
-                ${dRow("Res. Fogo", b.fire_resist ?? 0, a.fire_resist ?? 0, (a.fire_resist ?? 0) - (b.fire_resist ?? 0), null, "%")}
-                ${dRow("Res. Frio", b.cold_resist ?? 0, a.cold_resist ?? 0, (a.cold_resist ?? 0) - (b.cold_resist ?? 0), null, "%")}
-                ${dRow("Res. Raio", b.lightning_resist ?? 0, a.lightning_resist ?? 0, (a.lightning_resist ?? 0) - (b.lightning_resist ?? 0), null, "%")}
-                ${dRow("Res. Caos", b.chaos_resist ?? 0, a.chaos_resist ?? 0, (a.chaos_resist ?? 0) - (b.chaos_resist ?? 0), null, "%")}
+                ${dRow("DPS Sustentável", dpsBefore, dpsAfter, dpsDelta, dpsPct)}
+                ${dRow("Total EHP", ehpBefore, ehpAfter, res.total_ehp_delta, res.total_ehp_pct)}
+                ${dRow("Vida Máxima", s.life, s.life + (res.life_delta || 0), res.life_delta || 0)}
+                ${dRow("Energy Shield", s.es, s.es + (res.es_delta || 0), res.es_delta || 0)}
+                ${dRow("Spirit Livre", (res.spirit_unreserved_after ?? s.spiritUnreserved ?? 0) - (res.spirit_unreserved_delta || 0), res.spirit_unreserved_after ?? s.spiritUnreserved ?? 0, res.spirit_unreserved_delta || 0)}
+                ${dRow("Max Hit Físico", s.maxHit?.physical, (s.maxHit?.physical || 0) + (res.phys_max_hit_delta || 0), res.phys_max_hit_delta || 0)}
+                ${dRow("Res. Fogo (Δ bruto)", undefined, undefined, rDeltas.fire ?? rDeltas.Fire ?? 0, null, "%")}
+                ${dRow("Res. Frio (Δ bruto)", undefined, undefined, rDeltas.cold ?? rDeltas.Cold ?? 0, null, "%")}
+                ${dRow("Res. Raio (Δ bruto)", undefined, undefined, rDeltas.lightning ?? rDeltas.Lightning ?? 0, null, "%")}
+                ${dRow("Res. Caos (Δ bruto)", undefined, undefined, rDeltas.chaos ?? rDeltas.Chaos ?? 0, null, "%")}
               </tbody>
             </table>
           </div>

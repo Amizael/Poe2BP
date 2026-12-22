@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Build & Release Poe2BP-Launcher
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Tag do Release opcional (deixe vazio para gerar apenas o artefato do build)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-launcher:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile Poe2BP-Launcher.exe & SHA-256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          powershell -ExecutionPolicy Bypass -File launcher/build_launcher.ps1 -OutputPath "$PWD/dist/Poe2BP-Launcher.exe"
+          Get-ChildItem dist
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Poe2BP-Launcher-Windows
+          path: |
+            dist/Poe2BP-Launcher.exe
+            dist/Poe2BP-Launcher.exe.sha256
+
+      - name: Publish to GitHub Releases (on tag or explicit tag_name)
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name != '')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name != '') && github.event.inputs.tag_name || github.ref_name }}
+        shell: pwsh
+        run: |
+          $shaContent = (Get-Content "dist/Poe2BP-Launcher.exe.sha256" -Raw).Trim()
+          $notes = @(
+            "## Poe2BP Desktop Launcher ($env:TARGET_TAG)",
+            "",
+            '- **Auto-atualizável e 100% isolado** em `%LOCALAPPDATA%\Poe2BP\` (sem exigir Admin ou Python pré-instalado).',
+            '- Inclui motor determinístico **Path of Building 2 (1.0)** via `poe2brain` e Consultor IA **Gemini BYOK**.',
+            '- Licença: `GPL-3.0-only` (Based on [lifan-builds/poe2brain](https://github.com/lifan-builds/poe2brain)).',
+            "",
+            "### Como usar",
+            "1. Baixe **`Poe2BP-Launcher.exe`** nos assets abaixo.",
+            '2. Dê dois cliques: na 1ª abertura ele configura automaticamente o ambiente isolado em `%LOCALAPPDATA%\Poe2BP\` e abre a janela Desktop.',
+            "3. Nas próximas aberturas ele verifica atualizações no GitHub em até 2s e abre direto.",
+            "",
+            "### Checksum SHA-256",
+            '```text',
+            $shaContent,
+            '```'
+          ) -join "`n"
+          $notes | Set-Content -Path "dist/release_notes.md" -Encoding UTF8
+
+          gh release view "$env:TARGET_TAG" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "$env:TARGET_TAG" "dist/Poe2BP-Launcher.exe" "dist/Poe2BP-Launcher.exe.sha256" --clobber
+          } else {
+            gh release create "$env:TARGET_TAG" `
+              "dist/Poe2BP-Launcher.exe" `
+              "dist/Poe2BP-Launcher.exe.sha256" `
+              --title "Poe2BP Desktop $env:TARGET_TAG" `
+              --notes-file "dist/release_notes.md"
+          }

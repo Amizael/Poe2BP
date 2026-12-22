@@ -7,6 +7,7 @@ import atexit
 import concurrent.futures
 import threading
 import time
+import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -20,7 +21,7 @@ from poe2brain.pob.arguments import resolve_build_input
 from poe2brain.pob.bootstrap import bootstrap_pob2_runtime
 from poe2brain.pob.bridge import Pob2Bridge
 from poe2brain.pob.local_sync import discover_local_pob2_builds, resolve_local_pob2_build
-from poe2brain.pob.service import BuildService
+from poe2brain.pob.service import BuildService, _to_build_stats
 
 from backend import UPSTREAM_ATTRIBUTION, __version__
 from backend.config_store import get_public_config_summary
@@ -254,14 +255,95 @@ def _format_passive_node(n: Any) -> dict[str, Any]:
     }
 
 
-_WARMUP_1_0_XML = (
-    '<?xml version="1.0" encoding="UTF-8"?>'
-    '<PathOfBuilding2><Build level="1" className="Monk" mainSocketGroup="1"/>'
-    '<Tree activeSpec="1"><Spec treeVersion="1_0" classId="4" ascendClassId="0" nodes=""/></Tree>'
-    "<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"/></Skills>"
-    "<Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items>"
-    "<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"/></Config></PathOfBuilding2>"
+_UTILITY_SKILL_PREFIXES: tuple[str, ...] = (
+    "herald of",
+    "combat frenzy",
+    "wind dancer",
+    "ghost dance",
+    "blood rage",
+    "barrage",
+    "engage",
+    "charged staff",
+    "ice-tipped arrows",
+    "projected mirage",
+    "hand of chayula",
+    "cast on",
+    "blasphemy",
+    "attrition",
+    "grim feast",
+    "convalescence",
 )
+
+
+def _extract_xml_config_and_alt_groups(
+    xml_text: str, default_group: int
+) -> tuple[dict[str, Any], list[int]]:
+    """Parse raw <Config> inputs and rank alternate damaging socket groups in <0.5ms."""
+    raw_cfg: dict[str, Any] = {}
+    alt_candidates: list[tuple[int, int]] = []
+    try:
+        root = ET.fromstring(xml_text)
+        cfg_el = root.find("./Config")
+        if cfg_el is not None:
+            active_id = cfg_el.attrib.get("activeConfigSet") or "1"
+            target_set = None
+            for cs in cfg_el.findall("ConfigSet"):
+                if cs.attrib.get("id") == active_id:
+                    target_set = cs
+                    break
+            if target_set is None:
+                sets = cfg_el.findall("ConfigSet")
+                target_set = sets[0] if sets else cfg_el
+            for inp in target_set.findall("Input"):
+                k = (inp.attrib.get("name") or "").strip()
+                if not k:
+                    continue
+                if "boolean" in inp.attrib:
+                    raw_cfg[k] = inp.attrib["boolean"].strip().lower() == "true"
+                elif "number" in inp.attrib:
+                    try:
+                        fval = float(inp.attrib["number"])
+                        raw_cfg[k] = int(fval) if fval.is_integer() else fval
+                    except ValueError:
+                        pass
+                elif "string" in inp.attrib:
+                    raw_cfg[k] = inp.attrib["string"]
+
+        skills_el = root.find("./Skills")
+        if skills_el is not None:
+            active_ss = skills_el.attrib.get("activeSkillSet") or "1"
+            target_ss = None
+            for ss in skills_el.findall("SkillSet"):
+                if ss.attrib.get("id") == active_ss:
+                    target_ss = ss
+                    break
+            if target_ss is None:
+                ss_list = skills_el.findall("SkillSet")
+                target_ss = ss_list[0] if ss_list else skills_el
+
+            for idx, sk in enumerate(target_ss.findall("Skill"), start=1):
+                if idx == default_group:
+                    continue
+                if sk.attrib.get("enabled", "true").lower() == "false":
+                    continue
+                if sk.attrib.get("source"):
+                    continue
+                gems = [
+                    (g.attrib.get("nameSpec") or "").strip()
+                    for g in sk.findall("Gem")
+                    if g.attrib.get("enabled", "true").lower() != "false"
+                    and (g.attrib.get("nameSpec") or "").strip()
+                ]
+                if not gems:
+                    continue
+                lead = gems[0].lower()
+                if "mark" in lead or "curse" in lead or lead.startswith(_UTILITY_SKILL_PREFIXES):
+                    continue
+                alt_candidates.append((-len(gems), idx))
+    except Exception:
+        pass
+    alt_candidates.sort()
+    return raw_cfg, [idx for _, idx in alt_candidates]
 
 
 class PobOrchestrator:
@@ -272,21 +354,23 @@ class PobOrchestrator:
         self._lock = threading.RLock()
         self._init_lock = threading.Lock()
         self._executor = concurrent.futures.ThreadPoolExecutor(
-            max_workers=self._worker_count + 1, thread_name_prefix="poe2bp-pob"
+            max_workers=self._worker_count, thread_name_prefix="poe2bp-pob"
         )
         self._workers: list[BuildService] = []
-        self._clear_service: BuildService | None = None
 
         self._bootstrap_status: Literal["idle", "bootstrapping", "warming", "ready", "error"] = "idle"
         self._bootstrap_message: str = "Verificando runtime Headless PoB2…"
         self._warmed_up: bool = False
 
-        # Active build state for instant <150ms profile switching & Stage 3 AI digest
+        # Active build state for instant <40ms profile switching & Stage 3 AI digest
         self._active_payload: dict[str, Any] | None = None
         self._raw_config_inputs: dict[str, Any] = {}
         self._dewatered_config_inputs: dict[str, Any] = {}
-        self._applied_boss_override_keys: set[str] = set()
         self._raw_pob_stats_cache: dict[str, Any] = {}
+        self._cached_char_info: dict[str, Any] = {}
+        self._pinnacle_xml_cache: str = ""
+        self._parked_skill_slots: dict[int, tuple[BuildService, str]] = {}
+        self._synced_slot_configs: dict[tuple[int, str], dict[str, Any]] = {}
         self._build_generation: int = 0
 
     @property
@@ -310,9 +394,6 @@ class PobOrchestrator:
             while len(self._workers) < self._worker_count:
                 bridge = Pob2Bridge(idle_timeout_seconds=0, use_daemon=False)
                 self._workers.append(BuildService(bridge=bridge, owns_bridge=True))
-            if self._clear_service is None:
-                c_bridge = Pob2Bridge(idle_timeout_seconds=0, use_daemon=False)
-                self._clear_service = BuildService(bridge=c_bridge, owns_bridge=True)
             return list(self._workers)
 
     def _ensure_ready_and_warm(self) -> None:
@@ -360,8 +441,7 @@ class PobOrchestrator:
 
             sql_thread = threading.Thread(target=_warm_sqlite_caches, daemon=True)
             sql_thread.start()
-            all_to_warm = list(workers) + ([self._clear_service] if self._clear_service else [])
-            futs = [self._executor.submit(_warm_one, (i, w)) for i, w in enumerate(all_to_warm)]
+            futs = [self._executor.submit(_warm_one, (i, w)) for i, w in enumerate(workers)]
             for f in futs:
                 f.result(timeout=60.0)
             sql_thread.join(timeout=10.0)
@@ -380,12 +460,8 @@ class PobOrchestrator:
                 except Exception:
                     pass
             self._workers.clear()
-            if self._clear_service is not None:
-                try:
-                    self._clear_service.close()
-                except Exception:
-                    pass
-                self._clear_service = None
+            self._parked_skill_slots.clear()
+            self._synced_slot_configs.clear()
             self._warmed_up = False
 
     def get_health(self) -> dict[str, Any]:
@@ -507,6 +583,13 @@ class PobOrchestrator:
                 flags=_re.DOTALL,
             )
 
+            if "<Poe2Brain" not in slim_xml and "</PathOfBuilding2>" in slim_xml:
+                slim_xml = slim_xml.replace(
+                    "</PathOfBuilding2>",
+                    '<Poe2Brain confirmed="true"/></PathOfBuilding2>',
+                    1,
+                )
+
             # Build clean Pinnacle XML for parallel solvers (w1, w2, w3) so they don't repeat audit_build
             pinnacle_clean_xml = _re.sub(
                 r'<Input\s+name="(?:useFrenzyCharges|usePowerCharges|useEnduranceCharges|conditionUsingFlask|conditionChilled|conditionFrozen|conditionShocked|conditionIgnited|conditionColdExposure|conditionFireExposure|conditionLightningExposure)"\s+[^>]*/?>',
@@ -534,6 +617,26 @@ class PobOrchestrator:
             pre_boss_group = int(boss_skill_group or xml_default_group)
             active_overrides = {k: bool(v) for k, v in (boss_overrides or {}).items() if v}
 
+            parsed_raw_cfg, alt_groups = _extract_xml_config_and_alt_groups(xml_text, pre_boss_group)
+            alt_grp_1 = next((g for g in alt_groups if g != pre_boss_group), None)
+            if pre_clear_group != pre_boss_group:
+                alt_grp_1 = pre_clear_group
+
+            w3_xml = (
+                _re.sub(
+                    r'(<Build\b[^>]*\bmainSocketGroup=")\d+(")',
+                    rf"\g<1>{alt_grp_1}\2",
+                    pinnacle_xml,
+                    count=1,
+                )
+                if alt_grp_1
+                else pinnacle_xml
+            )
+
+            self._pinnacle_xml_cache = pinnacle_xml
+            self._parked_skill_slots.clear()
+            self._synced_slot_configs.clear()
+
             def _fast_load_xml(
                 svc: BuildService,
                 xml_payload: str,
@@ -551,10 +654,8 @@ class PobOrchestrator:
                     params["skillGroup"] = skill_grp
                 svc.bridge.call("load_build_xml", params)
 
-            clear_svc = self._clear_service or w3
-
             def _task_w0() -> dict[str, Any]:
-                # Load once directly into 'boss' and keep 'boss' ACTIVE in w0 RAM for <40ms reconfiguration
+                # Load once directly into 'boss' and keep 'boss' ACTIVE in w0 RAM on eff_b_grp
                 _fast_load_xml(primary, slim_xml, "boss", build_name=inferred_name)
                 primary.clone_slot("boss", "raw", activate=False)
 
@@ -563,7 +664,6 @@ class PobOrchestrator:
                     apply_dewater=True,
                     skill_group=boss_skill_group,
                 )
-                primary.clone_slot("boss", "boss_base", activate=False)
 
                 def_grp = int(aud_rep.raw_stats.calculated_skill_group or xml_default_group or 1)
                 eff_c_grp = int(clear_skill_group or def_grp)
@@ -575,10 +675,6 @@ class PobOrchestrator:
                 else:
                     b_stats = aud_rep.sustainable_pinnacle_stats
 
-                # Run lightweight read-only gap & spirit checks here since w0 finishes ~1.0s ahead of w1/w2
-                g_rep = primary.fix_gaps(slot="boss", max_passive_points=0, verify_in_pob=False)
-                spir = primary.optimize_spirit(slot="boss")
-
                 return {
                     "raw_stats": aud_rep.raw_stats,
                     "boss_stats": b_stats,
@@ -586,8 +682,6 @@ class PobOrchestrator:
                     "default_group": def_grp,
                     "eff_clear_group": eff_c_grp,
                     "eff_boss_group": eff_b_grp,
-                    "gaps": g_rep,
-                    "spirit": spir,
                 }
 
             def _task_w1() -> dict[str, Any]:
@@ -598,9 +692,9 @@ class PobOrchestrator:
                     group_index=pre_boss_group,
                     best_swap=True,
                     dewater=False,
-                    max_tier=2,
+                    max_tier=1,
                     include_lineage=False,
-                    top_n=5,
+                    top_n=4,
                 )
                 c_sups = None
                 if pre_clear_group != pre_boss_group:
@@ -610,9 +704,9 @@ class PobOrchestrator:
                         group_index=pre_clear_group,
                         best_swap=True,
                         dewater=False,
-                        max_tier=2,
+                        max_tier=1,
                         include_lineage=False,
-                        top_n=5,
+                        top_n=4,
                     )
                 return {"boss_sups": b_sups, "clear_sups": c_sups or b_sups, "insp": w1_insp}
 
@@ -627,84 +721,119 @@ class PobOrchestrator:
                     slot="w2",
                     mode="perPoint",
                     stat="FullDPS",
-                    max_path_dist=2,
+                    max_path_dist=1,
                     top_n=6,
                 )
-                return {"dps_nodes": d_nodes}
+                if len(d_nodes) < 3:
+                    d_nodes = w2.rank_passive_upgrades(
+                        slot="w2",
+                        mode="perPoint",
+                        stat="FullDPS",
+                        max_path_dist=2,
+                        top_n=6,
+                    )
+                an_nodes = w2.rank_passive_upgrades(slot="w2", mode="anoint", top_n=5)
+                return {"dps_nodes": d_nodes, "anoints": an_nodes}
 
             def _task_w3() -> dict[str, Any]:
-                _fast_load_xml(w3, pinnacle_xml, "w3")
+                # Load once on w3 already set to alt_grp_1 via mainSocketGroup XML rewrite (zero extra recalc!)
+                slot_w3 = "alt_boss" if alt_grp_1 else "w3"
+                _fast_load_xml(
+                    w3,
+                    w3_xml,
+                    slot_w3,
+                    build_name=inferred_name,
+                )
                 e_nodes = w3.rank_passive_upgrades(
-                    slot="w3",
+                    slot=slot_w3,
                     mode="perPoint",
                     stat="TotalEHP",
-                    max_path_dist=3,
+                    max_path_dist=1,
                     top_n=5,
                 )
-                an_nodes = w3.rank_passive_upgrades(slot="w3", mode="anoint", top_n=5)
+                if len(e_nodes) == 0:
+                    e_nodes = w3.rank_passive_upgrades(
+                        slot=slot_w3,
+                        mode="perPoint",
+                        stat="TotalEHP",
+                        max_path_dist=2,
+                        top_n=5,
+                    )
+                g_rep = w3.fix_gaps(slot=slot_w3, max_passive_points=0, verify_in_pob=False)
+                spir = w3.optimize_spirit(slot=slot_w3)
                 return {
                     "ehp_nodes": e_nodes,
-                    "anoints": an_nodes,
+                    "gaps": g_rep,
+                    "spirit": spir,
+                    "parked_slot": slot_w3,
+                    "parked_group": alt_grp_1,
                 }
-
-            def _task_clear_hot() -> BuildStats | None:
-                _fast_load_xml(
-                    clear_svc,
-                    slim_xml,
-                    "clear_live",
-                    build_name=inferred_name,
-                    skill_grp=pre_clear_group if pre_clear_group != xml_default_group else None,
-                )
-                return (
-                    clear_svc.get_stats(slot="clear_live")
-                    if pre_clear_group != xml_default_group
-                    else None
-                )
 
             f0 = self._executor.submit(_task_w0)
             f1 = self._executor.submit(_task_w1)
             f2 = self._executor.submit(_task_w2)
             f3 = self._executor.submit(_task_w3)
 
-            # Pipeline clear_svc onto freed P-core #0 right after w0 finishes (~1.3s), avoiding E-core spill
             r0 = f0.result(timeout=45.0)
-            fc = self._executor.submit(_task_clear_hot)
             r1 = f1.result(timeout=45.0)
             r2 = f2.result(timeout=45.0)
             r3 = f3.result(timeout=45.0)
-            c_hot_stats = fc.result(timeout=30.0)
 
             boss_insp = r1["insp"]
             s_info_all: dict[str, Any] = dict(boss_insp.get("skills") or {})
             c_info_all: dict[str, Any] = dict(boss_insp.get("config") or {})
-            self._raw_config_inputs = dict(c_info_all.get("inputs") or c_info_all.get("input") or {})
-            skill_groups = _extract_skill_groups_meta(s_info_all)
+            insp_inputs = dict(c_info_all.get("inputs") or c_info_all.get("input") or {})
+            # Preserve full raw <Config> inputs before any pinnacle regex/dewater stripping
+            merged_raw_cfg = dict(insp_inputs)
+            merged_raw_cfg.update(parsed_raw_cfg)
+            if "enemyIsBoss" not in parsed_raw_cfg:
+                merged_raw_cfg.pop("enemyIsBoss", None)
+            audit = r0["audit"]
+            for sf in audit.stripped_flags or []:
+                if not str(sf.flag).startswith("slot:") and sf.raw_value is not None:
+                    merged_raw_cfg.setdefault(sf.flag, sf.raw_value)
+            self._raw_config_inputs = merged_raw_cfg
 
+            dewatered_cfg = dict(merged_raw_cfg)
+            for sf in audit.stripped_flags or []:
+                if not str(sf.flag).startswith("slot:"):
+                    dewatered_cfg[sf.flag] = sf.sustainable_value
+            dewatered_cfg["enemyIsBoss"] = "Pinnacle"
+            self._dewatered_config_inputs = dewatered_cfg
+
+            skill_groups = _extract_skill_groups_meta(s_info_all)
             raw_stats_obj: BuildStats = r0["raw_stats"]
             raw_pob_stats = dict(boss_insp.get("raw_pob_stats") or {})
             self._raw_pob_stats_cache = raw_pob_stats
-            clear_stats_obj: BuildStats = c_hot_stats or r0["raw_stats"]
-            boss_stats_obj: BuildStats = r0["boss_stats"]
-            audit = r0["audit"]
+            char_dict = dict(boss_insp.get("character") or {})
+            self._cached_char_info = char_dict
 
-            # Snapshot exact post-dewater config baseline so overrides can be toggled on/off in <20ms
-            dewatered_cfg = dict(self._raw_config_inputs)
-            for sf in audit.stripped_flags or []:
-                dewatered_cfg[sf.flag] = sf.sustainable_value
-            dewatered_cfg["enemyIsBoss"] = "Pinnacle"
-            self._dewatered_config_inputs = dewatered_cfg
-            self._applied_boss_override_keys.clear()
-            if active_overrides:
-                for ov_k, ov_on in active_overrides.items():
-                    if ov_on and ov_k in BOSS_OVERRIDE_TO_POB_CONFIG:
-                        self._applied_boss_override_keys.update(BOSS_OVERRIDE_TO_POB_CONFIG[ov_k].keys())
             default_group = r0["default_group"]
             eff_clear_group = r0["eff_clear_group"]
             eff_boss_group = r0["eff_boss_group"]
-            res_a = {"anoints": r3["anoints"], "ehp_nodes": r3["ehp_nodes"], "gaps": r0["gaps"], "spirit": r0["spirit"]}
-            res_b = {"boss_sups": r1["boss_sups"], "clear_sups": r1["clear_sups"], "dps_nodes": r2["dps_nodes"]}
 
-            char_dict = dict(boss_insp.get("character") or {})
+            # Register hot parked skill-group slots for <35ms simulate_what_if_fast switching
+            self._parked_skill_slots[eff_boss_group] = (primary, "boss")
+            if r3["parked_group"]:
+                self._parked_skill_slots[int(r3["parked_group"])] = (w3, str(r3["parked_slot"]))
+
+            boss_stats_obj: BuildStats = r0["boss_stats"]
+            if eff_clear_group != default_group:
+                c_svc, c_slot = self._get_or_park_skill_worker_locked(eff_clear_group)
+                c_sim = c_svc.bridge.call(
+                    "simulate_what_if_fast",
+                    {
+                        "slot": c_slot,
+                        "setConfig": self._build_clear_sim_config_locked(None),
+                        "computeAttributions": False,
+                    },
+                )
+                clear_stats_obj = _to_build_stats(c_sim["afterStats"], character=char_dict)
+            else:
+                clear_stats_obj = r0["raw_stats"]
+
+            res_a = {"anoints": r2["anoints"], "ehp_nodes": r3["ehp_nodes"], "gaps": r3["gaps"], "spirit": r3["spirit"]}
+            res_b = {"boss_sups": r1["boss_sups"], "clear_sups": r1["clear_sups"], "dps_nodes": r2["dps_nodes"]}
             char_name = (
                 inferred_name
                 or str(char_dict.get("name") or "").strip()
@@ -850,64 +979,108 @@ class PobOrchestrator:
             self._active_payload = payload
             return payload
 
-    def _resolve_profile_worker_locked(
-        self, profile: Literal["boss", "clear"]
-    ) -> tuple[BuildService, str]:
-        workers = self._ensure_services()
-        if profile == "clear":
-            return (self._clear_service or workers[3 % len(workers)]), "clear_live"
-        return workers[0], "boss"
+    def _all_combat_config_keys_locked(self) -> set[str]:
+        keys = set(self._raw_config_inputs.keys()) | set(self._dewatered_config_inputs.keys())
+        for mapped in BOSS_OVERRIDE_TO_POB_CONFIG.values():
+            keys.update(mapped.keys())
+        keys.add("enemyIsBoss")
+        return {k for k in keys if not k.startswith("quest")}
 
-    def _build_boss_override_patch_locked(
+    def _build_clear_sim_config_locked(self, clear_weapon_set: int | None) -> dict[str, Any]:
+        cfg: dict[str, Any] = {}
+        for k in self._all_combat_config_keys_locked():
+            cfg[k] = self._raw_config_inputs.get(k, None)
+        if clear_weapon_set in (1, 2):
+            cfg["useSecondWeaponSet"] = clear_weapon_set == 2
+        return cfg
+
+    def _build_boss_sim_config_locked(
         self,
         overrides: Mapping[str, Any],
-        *,
         boss_weapon_set: int | None = None,
     ) -> dict[str, Any]:
-        patch: dict[str, Any] = {}
-        # First restore any previously overridden keys back to the post-dewater baseline
-        for prev_k in list(self._applied_boss_override_keys):
-            base_val = self._dewatered_config_inputs.get(prev_k)
-            if prev_k.startswith(("use", "condition")) and base_val is None:
-                patch[prev_k] = False
-            else:
-                patch[prev_k] = base_val
+        cfg: dict[str, Any] = {}
+        for k in self._all_combat_config_keys_locked():
+            cfg[k] = self._dewatered_config_inputs.get(k, None)
+        cfg["enemyIsBoss"] = "Pinnacle"
 
-        new_applied: set[str] = set()
         for key, enabled in overrides.items():
             if not enabled:
                 continue
             if key in BOSS_OVERRIDE_TO_POB_CONFIG:
-                mapped = BOSS_OVERRIDE_TO_POB_CONFIG[key]
-                patch.update(mapped)
-                new_applied.update(mapped.keys())
+                cfg.update(BOSS_OVERRIDE_TO_POB_CONFIG[key])
                 if key == "frenzy_sustained_on_boss" and "frenzyCharges" in self._raw_config_inputs:
-                    patch["frenzyCharges"] = self._raw_config_inputs["frenzyCharges"]
-                    new_applied.add("frenzyCharges")
+                    cfg["frenzyCharges"] = self._raw_config_inputs["frenzyCharges"]
                 if key == "power_sustained_on_boss" and "powerCharges" in self._raw_config_inputs:
-                    patch["powerCharges"] = self._raw_config_inputs["powerCharges"]
-                    new_applied.add("powerCharges")
+                    cfg["powerCharges"] = self._raw_config_inputs["powerCharges"]
             elif key in self._raw_config_inputs:
-                patch[key] = self._raw_config_inputs[key]
-                new_applied.add(key)
+                cfg[key] = self._raw_config_inputs[key]
             else:
-                patch[key] = enabled
-                new_applied.add(key)
+                cfg[key] = enabled
 
         if boss_weapon_set in (1, 2):
-            patch["useSecondWeaponSet"] = boss_weapon_set == 2
+            cfg["useSecondWeaponSet"] = boss_weapon_set == 2
+        return cfg
 
-        self._applied_boss_override_keys = new_applied
-        return patch
+    def _get_or_park_skill_worker_locked(self, skill_group: int) -> tuple[BuildService, str]:
+        if skill_group in self._parked_skill_slots:
+            return self._parked_skill_slots[skill_group]
+        workers = self._ensure_services()
+        dyn_worker = workers[2 % len(workers)]
+        slot_name = f"parked_g{skill_group}"
+        dyn_worker._sync_bridge_patch_overlay(slot=slot_name)
+        dyn_worker.bridge.call(
+            "load_build_xml",
+            {"slot": slot_name, "xml": self._pinnacle_xml_cache, "skillGroup": skill_group},
+        )
+        # Drop any older dynamic slot tracked on w2 since w2 has a single activeSlot in RAM
+        stale = [g for g, (sv, _) in self._parked_skill_slots.items() if sv is dyn_worker]
+        for g in stale:
+            self._parked_skill_slots.pop(g, None)
+        self._parked_skill_slots[skill_group] = (dyn_worker, slot_name)
+        return dyn_worker, slot_name
+
+    def _resolve_profile_worker_locked(
+        self, profile: Literal["boss", "clear"]
+    ) -> tuple[BuildService, str]:
+        if self._active_payload is None:
+            workers = self._ensure_services()
+            return workers[0], "boss"
+        char_meta = self._active_payload["character"]
+        grp = int(
+            char_meta["clear_skill_group"]
+            if profile == "clear"
+            else char_meta["boss_skill_group"]
+        )
+        svc, slot_name = self._get_or_park_skill_worker_locked(grp)
+        target_cfg = (
+            self._build_clear_sim_config_locked(int(char_meta.get("clear_weapon_set") or 1))
+            if profile == "clear"
+            else self._build_boss_sim_config_locked(
+                char_meta.get("boss_overrides") or {},
+                int(char_meta.get("boss_weapon_set") or 1),
+            )
+        )
+        cache_key = (id(svc), slot_name)
+        if self._synced_slot_configs.get(cache_key) != target_cfg:
+            vals = {k: v for k, v in target_cfg.items() if v is not None}
+            resets = [k for k, v in target_cfg.items() if v is None]
+            svc.bridge.call(
+                "set_config",
+                {"slot": slot_name, "values": vals, "resetKeys": resets},
+            )
+            self._synced_slot_configs[cache_key] = dict(target_cfg)
+        return svc, slot_name
 
     def _apply_boss_overrides_locked(
         self,
         svc: BuildService,
         overrides: Mapping[str, Any],
     ) -> None:
-        patch = self._build_boss_override_patch_locked(overrides)
-        if patch:
-            svc.set_config(patch, slot="boss")
+        cfg = self._build_boss_sim_config_locked(overrides)
+        vals = {k: v for k, v in cfg.items() if v is not None}
+        resets = [k for k, v in cfg.items() if v is None]
+        svc.bridge.call("set_config", {"slot": "boss", "values": vals, "resetKeys": resets})
 
     def reconfigure_profiles(
         self,
@@ -920,22 +1093,18 @@ class PobOrchestrator:
         refresh_supports: bool = False,
         include_lineage: bool = False,
     ) -> dict[str, Any]:
-        """Reconfigure Clear & Boss slots in <150ms (typically ~25-45ms) on hot active LuaJIT workers."""
+        """Reconfigure Clear & Boss slots in <150ms (~25-45ms) via CoW simulate_what_if_fast on parked workers."""
         t0 = time.perf_counter()
         with self._lock:
             if self._active_payload is None:
                 raise ValueError("Nenhuma build carregada no motor PoB2. Importe uma build primeiro.")
             workers = self._ensure_services()
-            primary = workers[0]
             solver_b = workers[1 % len(workers)]
             solver_c = workers[2 % len(workers)]
-            clear_worker = self._clear_service or workers[3 % len(workers)]
 
             char_meta = self._active_payload["character"]
             prev_clear_grp = int(char_meta["clear_skill_group"])
             prev_boss_grp = int(char_meta["boss_skill_group"])
-            prev_clear_ws = int(char_meta.get("clear_weapon_set") or 1)
-            prev_boss_ws = int(char_meta.get("boss_weapon_set") or 1)
             prev_overrides = dict(char_meta.get("boss_overrides") or {})
 
             new_clear_grp = int(clear_skill_group or prev_clear_grp)
@@ -946,50 +1115,89 @@ class PobOrchestrator:
                 else prev_overrides
             )
 
-            boss_patch = self._build_boss_override_patch_locked(
-                merged_overrides,
-                boss_weapon_set=boss_weapon_set,
+            prev_clear_ws = int(char_meta.get("clear_weapon_set") or 1)
+            prev_boss_ws = int(char_meta.get("boss_weapon_set") or 1)
+            eff_clear_ws = int(clear_weapon_set) if clear_weapon_set in (1, 2) else prev_clear_ws
+            eff_boss_ws = int(boss_weapon_set) if boss_weapon_set in (1, 2) else prev_boss_ws
+
+            clear_changed = (new_clear_grp != prev_clear_grp) or (eff_clear_ws != prev_clear_ws)
+            boss_changed = (
+                (new_boss_grp != prev_boss_grp)
+                or (eff_boss_ws != prev_boss_ws)
+                or (merged_overrides != prev_overrides)
             )
 
-            def _update_clear() -> BuildStats:
-                if new_clear_grp != prev_clear_grp:
-                    clear_worker.bridge.call(
-                        "select_main_skill", {"slot": "clear_live", "group": new_clear_grp}
-                    )
-                if clear_weapon_set in (1, 2) and clear_weapon_set != prev_clear_ws:
-                    clear_worker.set_config(
-                        {"useSecondWeaponSet": clear_weapon_set == 2}, slot="clear_live"
-                    )
-                return clear_worker.get_stats(slot="clear_live")
+            clear_cfg = self._build_clear_sim_config_locked(eff_clear_ws)
+            boss_cfg = self._build_boss_sim_config_locked(merged_overrides, eff_boss_ws)
 
-            def _update_boss() -> BuildStats:
-                if new_boss_grp != prev_boss_grp:
-                    primary.bridge.call(
-                        "select_main_skill", {"slot": "boss", "group": new_boss_grp}
+            clear_ui = self._active_payload["profiles"]["clear"]
+            boss_ui = self._active_payload["profiles"]["boss"]
+
+            if clear_changed and boss_changed:
+                svc_c, slot_c = self._get_or_park_skill_worker_locked(new_clear_grp)
+                svc_b, slot_b = self._get_or_park_skill_worker_locked(new_boss_grp)
+                if svc_c is svc_b and slot_c == slot_b:
+                    rv = svc_b.bridge.call(
+                        "simulate_variants",
+                        {
+                            "slot": slot_b,
+                            "candidates": [
+                                {"setConfig": clear_cfg, "computeAttributions": False},
+                                {"setConfig": boss_cfg, "computeAttributions": False},
+                            ],
+                        },
                     )
-                if boss_patch or (boss_weapon_set in (1, 2) and boss_weapon_set != prev_boss_ws):
-                    primary.set_config(boss_patch, slot="boss")
-                return primary.get_stats(slot="boss")
-
-            fut_c = self._executor.submit(_update_clear)
-            fut_b = self._executor.submit(_update_boss)
-            c_stats = fut_c.result(timeout=15.0)
-            b_stats = fut_b.result(timeout=15.0)
-
-            clear_ui = _stats_to_ui_dict(c_stats, self._raw_pob_stats_cache)
-            boss_ui = _stats_to_ui_dict(b_stats, self._raw_pob_stats_cache)
+                    c_stats = _to_build_stats(rv["results"][0]["stats"], character=self._cached_char_info)
+                    b_stats = _to_build_stats(rv["results"][1]["stats"], character=self._cached_char_info)
+                else:
+                    fut_c = self._executor.submit(
+                        svc_c.bridge.call,
+                        "simulate_variants",
+                        {"slot": slot_c, "candidates": [{"setConfig": clear_cfg, "computeAttributions": False}]},
+                    )
+                    fut_b = self._executor.submit(
+                        svc_b.bridge.call,
+                        "simulate_variants",
+                        {"slot": slot_b, "candidates": [{"setConfig": boss_cfg, "computeAttributions": False}]},
+                    )
+                    rc = fut_c.result(timeout=15.0)
+                    rb = fut_b.result(timeout=15.0)
+                    c_stats = _to_build_stats(rc["results"][0]["stats"], character=self._cached_char_info)
+                    b_stats = _to_build_stats(rb["results"][0]["stats"], character=self._cached_char_info)
+                clear_ui = _stats_to_ui_dict(c_stats, self._raw_pob_stats_cache)
+                boss_ui = _stats_to_ui_dict(b_stats, self._raw_pob_stats_cache)
+            elif clear_changed:
+                svc_c, slot_c = self._get_or_park_skill_worker_locked(new_clear_grp)
+                rc = svc_c.bridge.call(
+                    "simulate_variants",
+                    {"slot": slot_c, "candidates": [{"setConfig": clear_cfg, "computeAttributions": False}]},
+                )
+                c_stats = _to_build_stats(rc["results"][0]["stats"], character=self._cached_char_info)
+                clear_ui = _stats_to_ui_dict(c_stats, self._raw_pob_stats_cache)
+            elif boss_changed:
+                svc_b, slot_b = self._get_or_park_skill_worker_locked(new_boss_grp)
+                rb = svc_b.bridge.call(
+                    "simulate_variants",
+                    {"slot": slot_b, "candidates": [{"setConfig": boss_cfg, "computeAttributions": False}]},
+                )
+                b_stats = _to_build_stats(rb["results"][0]["stats"], character=self._cached_char_info)
+                boss_ui = _stats_to_ui_dict(b_stats, self._raw_pob_stats_cache)
 
             # Optionally refresh support rankings when requested (e.g., via AI tool or explicit button)
             if refresh_supports:
-                boss_xml = primary.export_build(slot="boss", fmt="xml")
-                clear_xml = (
-                    clear_worker.export_build(slot="clear_live", fmt="xml")
-                    if new_clear_grp != new_boss_grp or merged_overrides
-                    else None
-                )
+                svc_b_sync, slot_b_sync = self._get_or_park_skill_worker_locked(new_boss_grp)
+                boss_xml = svc_b_sync.export_build(slot=slot_b_sync, fmt="xml")
 
                 def _rank_b() -> Any:
                     solver_b.bridge.call("load_build_xml", {"slot": "solver_boss", "xml": boss_xml})
+                    solver_b.bridge.call(
+                        "set_config",
+                        {
+                            "slot": "solver_boss",
+                            "values": {k: v for k, v in boss_cfg.items() if v is not None},
+                            "resetKeys": [k for k, v in boss_cfg.items() if v is None],
+                        },
+                    )
                     return solver_b.rank_support_gems(
                         slot="solver_boss",
                         group_index=new_boss_grp,
@@ -1001,9 +1209,17 @@ class PobOrchestrator:
                     )
 
                 def _rank_c() -> Any:
-                    if not clear_xml:
+                    if new_clear_grp == new_boss_grp and not merged_overrides:
                         return None
-                    solver_c.bridge.call("load_build_xml", {"slot": "solver_clear", "xml": clear_xml})
+                    solver_c.bridge.call("load_build_xml", {"slot": "solver_clear", "xml": boss_xml})
+                    solver_c.bridge.call(
+                        "set_config",
+                        {
+                            "slot": "solver_clear",
+                            "values": {k: v for k, v in clear_cfg.items() if v is not None},
+                            "resetKeys": [k for k, v in clear_cfg.items() if v is None],
+                        },
+                    )
                     return solver_c.rank_support_gems(
                         slot="solver_clear",
                         group_index=new_clear_grp,

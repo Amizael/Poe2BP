@@ -12,24 +12,26 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from backend import __version__
+from backend import UPSTREAM_ATTRIBUTION, __version__
 from backend.config_store import (
     delete_saved_build,
+    get_app_data_dir,
     get_public_config_summary,
     load_saved_builds,
     save_user_config,
     upsert_saved_build,
     write_runtime_state,
 )
-from backend.ninja_extractor import extract_pob_from_url
-from backend.pob_orchestrator import PobOrchestrator, get_orchestrator
+
+if TYPE_CHECKING:
+    from backend.pob_orchestrator import PobOrchestrator
 
 REPO_ROOT: Path = Path(__file__).resolve().parent.parent
 
@@ -122,7 +124,20 @@ def create_app(
     bound_port: int,
     orchestrator: PobOrchestrator | None = None,
 ) -> FastAPI:
-    orch = orchestrator or get_orchestrator()
+    orch_box: list[Any] = [orchestrator]
+    orch_lock = threading.Lock()
+
+    def _get_orch() -> Any:
+        inst = orch_box[0]
+        if inst is not None:
+            return inst
+        with orch_lock:
+            if orch_box[0] is None:
+                from backend.pob_orchestrator import get_orchestrator
+
+                orch_box[0] = get_orchestrator()
+            return orch_box[0]
+
     cookie_value = secrets.token_hex(24)
     allowed_origins = {
         f"http://127.0.0.1:{bound_port}",
@@ -135,6 +150,8 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+    app.state.get_orchestrator = _get_orch
+    app.state.peek_orchestrator = lambda: orch_box[0]
 
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next: Any) -> Response:
@@ -160,14 +177,42 @@ def create_app(
 
     @app.get("/api/health")
     def api_health() -> dict[str, Any]:
-        return orch.get_health()
+        inst = orch_box[0]
+        if inst is not None:
+            return inst.get_health()
+        pub_cfg = get_public_config_summary()
+        cache_base = Path(
+            os.environ.get("POE2BRAIN_CACHE_DIR") or (Path.home() / ".cache" / "poe2brain")
+        )
+        pob2_dir = cache_base / "pob2"
+        lua_dll = pob2_dir / "runtime" / "lua51.dll"
+        pob_ready = (pob2_dir / "src" / "HeadlessWrapper.lua").is_file()
+        return {
+            "status": "ok",
+            "version": __version__,
+            "poe2brain_version": "0.10.0",
+            "patch": "1.0.0",
+            "league": "Conquerors of Wraeclast",
+            "pob2_ready": pob_ready,
+            "pob2_warmed_up": False,
+            "lua51_dll_ready": lua_dll.is_file(),
+            "lua51_dll_path": str(lua_dll) if lua_dll.is_file() else None,
+            "bootstrap_status": "warming_up",
+            "bootstrap_message": "Aquecendo motor PoB2 em segundo plano...",
+            "has_gemini_api_key": bool(pub_cfg["has_gemini_api_key"]),
+            "gemini_model": pub_cfg["gemini_model"],
+            "attribution": UPSTREAM_ATTRIBUTION,
+            "license": "GPL-3.0-only",
+        }
 
     @app.get("/api/local-builds", dependencies=[Depends(require_session_token)])
     def api_local_builds(builds_dir: str | None = None) -> dict[str, Any]:
-        return orch.list_local_builds(builds_dir=builds_dir)
+        return _get_orch().list_local_builds(builds_dir=builds_dir)
 
     @app.post("/api/extract-ninja", dependencies=[Depends(require_session_token)])
     def api_extract_ninja(req: ExtractNinjaRequest) -> dict[str, Any]:
+        from backend.ninja_extractor import extract_pob_from_url
+
         try:
             return extract_pob_from_url(req.url)
         except ValueError as exc:
@@ -178,7 +223,7 @@ def create_app(
     @app.post("/api/analyze", dependencies=[Depends(require_session_token)])
     def api_analyze(req: AnalyzeBuildRequest) -> dict[str, Any]:
         try:
-            return orch.analyze_build(
+            return _get_orch().analyze_build(
                 pob_code=req.pob_code,
                 local_xml_path=req.local_xml_path,
                 url=req.url,
@@ -196,7 +241,7 @@ def create_app(
     @app.post("/api/reconfigure-profiles", dependencies=[Depends(require_session_token)])
     def api_reconfigure_profiles(req: ReconfigureProfilesRequest) -> dict[str, Any]:
         try:
-            return orch.reconfigure_profiles(
+            return _get_orch().reconfigure_profiles(
                 clear_skill_group=req.clear_skill_group,
                 boss_skill_group=req.boss_skill_group,
                 clear_weapon_set=req.clear_weapon_set,
@@ -213,7 +258,7 @@ def create_app(
     @app.post("/api/eval-item", dependencies=[Depends(require_session_token)])
     def api_eval_item(req: EvalItemRequest) -> dict[str, Any]:
         try:
-            return orch.evaluate_item(
+            return _get_orch().evaluate_item(
                 equip_slot=req.equip_slot,
                 item_text=req.item_text,
                 profile=req.profile,
@@ -227,7 +272,7 @@ def create_app(
     @app.post("/api/trade-picks", dependencies=[Depends(require_session_token)])
     def api_trade_picks(req: TradePicksRequest) -> dict[str, Any]:
         try:
-            return orch.curate_trade_and_regex(
+            return _get_orch().curate_trade_and_regex(
                 equip_slot=req.equip_slot,
                 max_price_exalted=req.max_price_exalted,
                 objective=req.objective,
@@ -271,7 +316,7 @@ def create_app(
         from backend.gemini_consultant import get_consultant
 
         try:
-            return get_consultant(orch).test_connection(api_key=req.api_key, model=req.model)
+            return get_consultant(_get_orch()).test_connection(api_key=req.api_key, model=req.model)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
@@ -282,7 +327,7 @@ def create_app(
         from backend.gemini_consultant import get_consultant
 
         try:
-            return get_consultant(orch).send_message(
+            return get_consultant(_get_orch()).send_message(
                 req.message,
                 reset_conversation=req.reset_conversation,
                 model_override=req.model_override,
@@ -359,7 +404,19 @@ def _allocate_loopback_socket(preferred_port: int = 0) -> tuple[socket.socket, i
     return sock, port
 
 
+def _ensure_windowless_stdio() -> None:
+    """Under Windows pythonw.exe, sys.stdout/sys.stderr are None, crashing uvicorn's formatter."""
+    if sys.stdout is None or sys.stderr is None:
+        log_path = get_app_data_dir() / "backend.log"
+        log_stream = open(log_path, mode="a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        if sys.stdout is None:
+            sys.stdout = log_stream
+        if sys.stderr is None:
+            sys.stderr = log_stream
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_windowless_stdio()
     parser = argparse.ArgumentParser(description="Poe2BP Desktop Application")
     parser.add_argument("--port", type=int, default=0, help="Porta local em 127.0.0.1 (0 = dinâmica)")
     parser.add_argument("--headless", action="store_true", help="Executar apenas o servidor HTTP local sem pywebview")
@@ -375,24 +432,10 @@ def main(argv: list[str] | None = None) -> int:
     boot_nonce = secrets.token_urlsafe(24)
     sock, port = _allocate_loopback_socket(args.port)
 
-    orch = get_orchestrator()
-    orch.start_background_warmup()
-
     app = create_app(
         session_token=session_token,
         boot_nonce=boot_nonce,
         bound_port=port,
-        orchestrator=orch,
-    )
-
-    write_runtime_state(
-        {
-            "pid": os.getpid(),
-            "port": port,
-            "health_url": f"http://127.0.0.1:{port}/api/health",
-            "version": __version__,
-            "started_at": time.time(),
-        }
     )
 
     uv_config = uvicorn.Config(
@@ -412,14 +455,41 @@ def main(argv: list[str] | None = None) -> int:
     )
     server_thread.start()
 
-    # Wait briefly until uvicorn responds on /api/health
+    # Wait briefly until uvicorn responds on /api/health, then write runtime_state and warm PoB2
     deadline = time.monotonic() + 10.0
     while time.monotonic() < deadline:
         if server.started:
             break
-        time.sleep(0.03)
+        time.sleep(0.015)
+
+    write_runtime_state(
+        {
+            "pid": os.getpid(),
+            "port": port,
+            "health_url": f"http://127.0.0.1:{port}/api/health",
+            "version": __version__,
+            "started_at": time.time(),
+        }
+    )
+
+    def _deferred_pob_warmup() -> None:
+        try:
+            app.state.get_orchestrator().start_background_warmup()
+        except Exception:
+            pass
+
+    threading.Thread(
+        target=_deferred_pob_warmup,
+        name="poe2bp-deferred-warmup",
+        daemon=True,
+    ).start()
 
     boot_url = f"http://127.0.0.1:{port}/?boot={boot_nonce}"
+
+    def _close_orch_if_loaded() -> None:
+        loaded = app.state.peek_orchestrator()
+        if loaded is not None:
+            loaded.close()
 
     if args.headless:
         print(f"Poe2BP Headless Server ativo em http://127.0.0.1:{port}/api/health", flush=True)
@@ -430,7 +500,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
         finally:
             server.should_exit = True
-            orch.close()
+            _close_orch_if_loaded()
         return 0
 
     import webview
@@ -477,9 +547,9 @@ def main(argv: list[str] | None = None) -> int:
                         break
                     time.sleep(0.3)
 
-                # Wait up to 30s for automatic PoB2 deterministic analysis of default build to finish
+                # Wait up to 90s for automatic PoB2 bootstrap/warmup + deterministic analysis of default build
                 t_pob = time.monotonic()
-                while time.monotonic() - t_pob < 30.0:
+                while time.monotonic() - t_pob < 90.0:
                     p2 = window.evaluate_js(
                         """
                         (() => ({
@@ -520,12 +590,52 @@ def main(argv: list[str] | None = None) -> int:
                             """
                         )
                         result["stage2_ui_probe"] = stage2_probe
-                        errs = (stage2_probe or {}).get("jsErrors") if isinstance(stage2_probe, dict) else p2.get("jsErrors")
-                        gcalls = (stage2_probe or {}).get("geminiCalls", 0) if isinstance(stage2_probe, dict) else p2.get("geminiCalls", 0)
+                        # Probe Stage 3 Consultant drawer & Modern Web Guidance native <dialog>
+                        stage3_probe = window.evaluate_js(
+                            """
+                            (() => {
+                              const chatApi = window.POE2BP_CHAT;
+                              if (!chatApi) return { hasChatApi: false };
+                              chatApi.openDrawer();
+                              const drawer = document.querySelector('#chat-drawer');
+                              const drawerOpen = Boolean(drawer && !drawer.hidden);
+                              const chipCount = document.querySelectorAll('#chat-quick-chips [data-quick-prompt]').length;
+                              chatApi.openKeyModal();
+                              const dlg = document.querySelector('#gemini-key-dialog');
+                              const dialogOpen = Boolean(dlg && dlg.open && dlg.getAttribute('closedby') === 'any' && !dlg.hasAttribute('role'));
+                              chatApi.closeKeyModal();
+                              const dialogClosed = Boolean(dlg && !dlg.open);
+                              chatApi.closeDrawer();
+                              return {
+                                hasChatApi: true,
+                                drawerOpen,
+                                chipCount,
+                                dialogOpen,
+                                dialogClosed,
+                                jsErrors: window.__POE2BP_JS_ERRORS__ || [],
+                                geminiCalls: window.__POE2BP_GEMINI_CALLS__ || 0,
+                              };
+                            })()
+                            """
+                        )
+                        result["stage3_ui_probe"] = stage3_probe
+                        errs = (stage3_probe or {}).get("jsErrors") if isinstance(stage3_probe, dict) else p2.get("jsErrors")
+                        gcalls = (stage3_probe or {}).get("geminiCalls", 0) if isinstance(stage3_probe, dict) else p2.get("geminiCalls", 0)
                         result["ok"] = (
                             len(errs or []) == 0
                             and gcalls == 0
-                            and bool(isinstance(stage2_probe, dict) and stage2_probe.get("hasContextBar") and stage2_probe.get("highlightedRouteValid"))
+                            and bool(
+                                isinstance(stage2_probe, dict)
+                                and stage2_probe.get("hasContextBar")
+                                and stage2_probe.get("highlightedRouteValid")
+                            )
+                            and bool(
+                                isinstance(stage3_probe, dict)
+                                and stage3_probe.get("drawerOpen")
+                                and stage3_probe.get("chipCount") == 3
+                                and stage3_probe.get("dialogOpen")
+                                and stage3_probe.get("dialogClosed")
+                            )
                         )
                         break
                     time.sleep(0.4)
@@ -544,7 +654,7 @@ def main(argv: list[str] | None = None) -> int:
         webview.start(debug=False)
 
     server.should_exit = True
-    orch.close()
+    _close_orch_if_loaded()
     return 0
 
 

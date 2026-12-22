@@ -14,9 +14,10 @@
   <script src="engine.js" defer></script>
   <script src="tree-viewer.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="chat.js" defer></script>
 </head>
 <body>
-  <div class="app">
+  <div class="app" id="app-shell">
     <aside class="sidebar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">◆</span>
@@ -27,6 +28,7 @@
       </div>
 
       <button type="button" class="btn import-trigger" id="open-import-btn">+ Importar Build (PoB2)</button>
+      <button type="button" class="btn secondary import-trigger" id="open-chat-drawer-btn" aria-expanded="false" aria-controls="chat-drawer">✦ Consultor IA (Gemini)</button>
 
       <div class="tablist" role="tablist" aria-label="Seções do Poe2BP" aria-orientation="vertical">
         <button type="button" role="tab" id="tab-overview" aria-selected="true">Visão geral</button>
@@ -72,6 +74,91 @@
       <section role="tabpanel" aria-labelledby="tab-docs" hidden><div class="panel" id="p-docs"></div></section>
       <section role="tabpanel" aria-labelledby="tab-pob" hidden><div class="panel" id="p-pob"></div></section>
     </main>
+
+    <aside class="chat-drawer" id="chat-drawer" aria-label="Consultor IA Gemini" hidden>
+      <header class="chat-head">
+        <div>
+          <strong style="color:var(--gold)">✦ Consultor PoE 2 (1.0)</strong>
+          <small class="muted" id="chat-model-sub">Gemini BYOK · PoB2 Real</small>
+        </div>
+        <div class="chat-head-actions">
+          <button type="button" class="btn secondary btn-sm" id="btn-open-gemini-key" title="Configurar Chave API e Modelo">⚙ Chave</button>
+          <button type="button" class="btn secondary btn-sm" id="btn-reset-chat" title="Limpar conversa atual">↺</button>
+          <button type="button" class="btn secondary btn-sm" id="btn-close-chat" aria-label="Fechar painel do consultor">✕</button>
+        </div>
+      </header>
+
+      <div class="chat-key-banner" id="chat-key-banner" hidden>
+        <div>
+          <strong>Configure sua chave gratuita do Google AI Studio</strong>
+          <p class="muted" style="margin:.2rem 0 .45rem;font-size:.78rem">
+            100% do Poe2BP funciona sem chave. Para conversar com o Consultor conectado ao PoB2, cole sua <code>GEMINI_API_KEY</code> local.
+          </p>
+          <button type="button" class="btn btn-sm" id="btn-banner-open-key">Configurar Chave Gemini (2 cliques)</button>
+        </div>
+      </div>
+
+      <div class="chat-quick-chips" id="chat-quick-chips">
+        <button type="button" class="quick-chip" data-quick-prompt="Explicar minha rotação de Clear e Boss e ajustar meus perfis no PoB2">⚔ Explicar minha rotação de Clear e Boss</button>
+        <button type="button" class="quick-chip" data-quick-prompt="Como resolver meus maiores riscos de morte barato usando os dados do PoB2?">🛡 Como resolver meus maiores riscos de morte barato?</button>
+        <button type="button" class="quick-chip" data-quick-prompt="Onde ganhar mais DPS com até 20 Exalted sem quebrar atributos ou resistências?">💰 Onde ganhar mais DPS com até 20 Exalted?</button>
+      </div>
+
+      <div class="chat-messages" id="chat-messages" role="log" aria-live="polite"></div>
+
+      <form class="chat-form" id="chat-form">
+        <textarea id="chat-input" rows="3" placeholder="Explique sua rotação (ex.: uso Spiral Volley no mapa e Rain of Arrows no boss), cole um item Ctrl+C ou tire dúvidas..."></textarea>
+        <div class="chat-form-foot">
+          <span class="token-counter muted" id="chat-token-counter">0 tokens nesta sessão</span>
+          <button type="submit" class="btn btn-sm" id="btn-chat-send">Enviar →</button>
+        </div>
+      </form>
+    </aside>
   </div>
+
+  <dialog id="gemini-key-dialog" closedby="any" aria-labelledby="gemini-key-title">
+    <div class="dialog-inner">
+      <header class="dialog-head">
+        <h2 id="gemini-key-title" style="margin:0;font-size:1.18rem">⚙ Configurar Consultor Gemini (BYOK Local)</h2>
+        <button type="button" class="btn secondary btn-sm" id="btn-close-key-dialog" aria-label="Fechar configuração">✕</button>
+      </header>
+
+      <ol class="muted" style="font-size:.83rem;margin:.55rem 0 .8rem;padding-inline-start:1.2rem;line-height:1.45">
+        <li>Abra o <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio (Get API Key) ↗</a> e clique em <b>Create API Key</b> (gratuito).</li>
+        <li>Cole a chave abaixo. Ela é salva <b>exclusivamente</b> em <code>%LOCALAPPDATA%\Poe2BP\user_config.json</code> (nunca no repositório Git).</li>
+      </ol>
+
+      <div style="display:flex;flex-direction:column;gap:.65rem">
+        <label class="field">Chave API (GEMINI_API_KEY)
+          <input type="password" id="cfg-gemini-key" autocomplete="off" placeholder="AIzaSy... (deixe em branco para manter a chave salva)">
+          <small id="cfg-masked-hint" class="muted" style="font-size:.75rem"></small>
+        </label>
+
+        <label class="field">Modo de Inteligência &amp; Consumo
+          <select id="cfg-gemini-model">
+            <option value="gemini-4-hydrogen">Rápido &amp; Econômico (Padrão: gemini-4-hydrogen)</option>
+            <option value="gemini-3.5-flash-lite">Ultra-Econômico (gemini-3.5-flash-lite)</option>
+            <option value="gemini-4-argon">Raciocínio Profundo (gemini-4-argon)</option>
+            <option value="gemini-4-carbon">Máxima Precisão Theorycraft (gemini-4-carbon)</option>
+          </select>
+        </label>
+
+        <label style="display:inline-flex;align-items:center;gap:.45rem;font-size:.83rem;cursor:pointer">
+          <input type="checkbox" id="cfg-auto-route-lite" checked>
+          Roteamento inteligente: usar <code>gemini-3.5-flash-lite</code> automaticamente em perguntas rápidas de fatos/regex
+        </label>
+      </div>
+
+      <div id="cfg-status-msg" role="status" style="font-size:.82rem;min-height:1.2rem;margin-top:.65rem"></div>
+
+      <footer class="dialog-foot">
+        <button type="button" class="btn secondary btn-sm" id="btn-clear-gemini-key">Remover Chave</button>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+          <button type="button" class="btn secondary btn-sm" id="btn-test-gemini-key">Testar Conexão</button>
+          <button type="button" class="btn btn-sm" id="btn-save-gemini-cfg">Salvar Configuração</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
 </body>
 </html>

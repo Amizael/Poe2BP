@@ -220,6 +220,8 @@ def test_stage4_cleanroom_launcher_bootstrap_fast_second_run_and_atomic_update(t
         assert rep1["uv_synced"] is True
         assert rep1["current_sha"] == sha_v1
         assert (cleanroom_dir / "bin" / "uv.exe").is_file()
+        assert (cleanroom_dir / "Poe2BP.exe").is_file()
+        assert (cleanroom_dir / "poe2bp.ico").is_file()
         assert (cleanroom_dir / "app" / "pyproject.toml").is_file()
         assert (cleanroom_dir / "app" / ".venv" / "Scripts" / "pythonw.exe").is_file()
         assert (shortcut_dir / "Poe2BP.lnk").is_file()

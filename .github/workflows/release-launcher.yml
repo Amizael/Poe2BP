@@ -46,10 +46,10 @@ jobs:
         run: |
           $shaContent = (Get-Content "dist/Poe2BP-Launcher.exe.sha256" -Raw).Trim()
           $notes = @(
-            "## Poe2BP Desktop Launcher ($env:TARGET_TAG)",
+            "## Poe2BP Desktop Installer & Launcher ($env:TARGET_TAG)",
             "",
-            '- **Auto-atualizável e 100% isolado** em `%LOCALAPPDATA%\Poe2BP\` (sem exigir Admin ou Python pré-instalado).',
-            '- Inclui motor determinístico **Path of Building 2 (1.0)** via `poe2brain` e Consultor IA **Gemini BYOK**.',
+            '- **Instalação automática no Menu Iniciar e Aplicativos do Windows** com ícone próprio, 100% isolado em `%LOCALAPPDATA%\Poe2BP\` (sem exigir Admin ou Python pré-instalado).',
+            '- Inclui motor determinístico **Path of Building 2 (1.0)** via `poe2brain` e Consultor IA **Gemini BYOK** redimensionável com medidor de cota restante.',
             '- Licença: `GPL-3.0-only` (Based on [lifan-builds/poe2brain](https://github.com/lifan-builds/poe2brain)).',
             "",
             "### Como usar",

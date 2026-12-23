@@ -7,7 +7,9 @@ param(
 $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot = Split-Path -Parent $ScriptDir
 $SourceFile = Join-Path $ScriptDir "Launcher.cs"
+$IconFile = Join-Path $RepoRoot "assets\poe2bp.ico"
 
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     $OutputPath = Join-Path $ScriptDir "Poe2BP-Launcher.exe"
@@ -29,20 +31,25 @@ if (-not [string]::IsNullOrWhiteSpace($OutDir) -and -not (Test-Path $OutDir)) {
 }
 
 Write-Host "Compilando Poe2BP-Launcher.exe via $CscExe..."
-& $CscExe `
-    /nologo `
-    /target:winexe `
-    /optimize+ `
-    /platform:anycpu `
-    "/out:$OutputPath" `
-    /r:System.dll `
-    /r:System.Core.dll `
-    /r:System.Drawing.dll `
-    /r:System.Windows.Forms.dll `
-    /r:System.Net.Http.dll `
-    /r:System.IO.Compression.dll `
-    /r:System.IO.Compression.FileSystem.dll `
-    "$SourceFile"
+$CscArgs = @(
+    "/nologo",
+    "/target:winexe",
+    "/optimize+",
+    "/platform:anycpu",
+    "/out:$OutputPath",
+    "/r:System.dll",
+    "/r:System.Core.dll",
+    "/r:System.Drawing.dll",
+    "/r:System.Windows.Forms.dll",
+    "/r:System.Net.Http.dll",
+    "/r:System.IO.Compression.dll",
+    "/r:System.IO.Compression.FileSystem.dll"
+)
+if (Test-Path $IconFile) {
+    $CscArgs += "/win32icon:$IconFile"
+}
+$CscArgs += "$SourceFile"
+& $CscExe @CscArgs
 
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $OutputPath)) {
     throw "Falha ao compilar Poe2BP-Launcher.exe (codigo $LASTEXITCODE)."

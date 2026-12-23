@@ -1,6 +1,6 @@
 {
   "name": "poe2bp",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Path of Exile 2 Desktop Build Planner, Skill Tree Explorer & AI Consultant (powered by poe2brain)",
   "scripts": {
     "start": "uv run python -m backend.main",

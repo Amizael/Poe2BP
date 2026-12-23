@@ -1,6 +1,6 @@
 [project]
 name = "poe2bp"
-version = "2.1.0"
+version = "2.1.1"
 description = "Poe2BP Desktop — Path of Exile 2 Build Planner, Skill Tree Explorer & AI Consultant powered by poe2brain + Headless PoB2"
 readme = "README.md"
 license = "GPL-3.0-only"

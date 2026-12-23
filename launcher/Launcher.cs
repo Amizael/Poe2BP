@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Poe2BP-Launcher.exe — Lightweight Native Windows Self-Updating Bootstrapper & Silent Launcher
 // Compiles out-of-the-box with built-in .NET Framework 4.8 csc.exe (C# 5 compatible, /target:winexe)
+using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -10,6 +11,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -17,14 +19,26 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Poe2BP Launcher")]
-[assembly: AssemblyDescription("Auto-updating isolated launcher for Poe2BP Desktop")]
+[assembly: AssemblyTitle("Poe2BP")]
+[assembly: AssemblyDescription("Poe2BP — Path of Exile 2 Build Planner & AI Consultant")]
 [assembly: AssemblyProduct("Poe2BP")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.1.1.0")]
+[assembly: AssemblyFileVersion("2.1.1.0")]
 
 namespace Poe2BPLauncher
 {
+    internal static class NativeMethods
+    {
+        public const string AppUserModelId = "Poe2BP.Desktop";
+        public const string UninstallRegSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Poe2BP";
+
+        [DllImport("shell32.dll", SetLastError = true)]
+        public static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string AppID);
+
+        [DllImport("shell32.dll")]
+        public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+    }
+
     internal sealed class LauncherOptions
     {
         public string DataDir;
@@ -32,6 +46,7 @@ namespace Poe2BPLauncher
         public string AppZipUrl;
         public string CommitsApiUrl;
         public bool NoShortcut;
+        public bool Uninstall;
         public string ShortcutTargetDir;
         public string ReportFile;
         public List<string> AppArgs;
@@ -56,6 +71,7 @@ namespace Poe2BPLauncher
             opts.AppZipUrl = "https://github.com/Amizael/Poe2BP/archive/refs/heads/main.zip";
             opts.CommitsApiUrl = "https://api.github.com/repos/Amizael/Poe2BP/commits/main";
             opts.NoShortcut = false;
+            opts.Uninstall = false;
             opts.ShortcutTargetDir = null;
             opts.ReportFile = null;
             opts.AppArgs = new List<string>();
@@ -82,6 +98,10 @@ namespace Poe2BPLauncher
                 else if (a == "--no-shortcut")
                 {
                     opts.NoShortcut = true;
+                }
+                else if (a == "--uninstall")
+                {
+                    opts.Uninstall = true;
                 }
                 else if (a == "--create-shortcut-dir" && i + 1 < args.Length)
                 {
@@ -164,7 +184,7 @@ namespace Poe2BPLauncher
             _stopwatch = Stopwatch.StartNew();
             ExitCodeValue = 0;
 
-            this.Text = "Poe2BP Launcher";
+            this.Text = "Poe2BP";
             this.FormBorderStyle = FormBorderStyle.None;
             this.StartPosition = FormStartPosition.CenterScreen;
             this.ClientSize = new Size(476, 204);
@@ -172,6 +192,17 @@ namespace Poe2BPLauncher
             this.ForeColor = Color.FromArgb(232, 223, 210);
             this.DoubleBuffered = true;
             this.ShowInTaskbar = true;
+            try
+            {
+                Icon assocIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (assocIcon != null)
+                {
+                    this.Icon = assocIcon;
+                }
+            }
+            catch
+            {
+            }
 
             Label titleLabel = new Label();
             titleLabel.Text = "◆ Poe2BP — Path of Exile 2 Build Planner";
@@ -381,30 +412,58 @@ namespace Poe2BPLauncher
                 healthUrl = await Task.Run(() => WaitForBackendHealthOk(runtimeFile, childProc, _opts.DataDir, 45000));
                 UpdateUi("Poe2BP pronto!", 100, healthUrl);
 
-                // ---------------- STEP 4: Optional Shortcut Creation on 1st Install ----------------
+                // ---------------- STEP 4: Per-User Windows App Installation (Start Menu, Icon & Installed Apps) ----------------
+                string installedExe;
+                string installedIco;
+                EnsureInstalledBinaryAndIcon(appDir, out installedExe, out installedIco);
+
                 if (!String.IsNullOrEmpty(_opts.ShortcutTargetDir))
                 {
                     Directory.CreateDirectory(_opts.ShortcutTargetDir);
-                    CreateShortcutFile(Path.Combine(_opts.ShortcutTargetDir, "Poe2BP.lnk"));
+                    CreateShortcutFile(Path.Combine(_opts.ShortcutTargetDir, "Poe2BP.lnk"), installedExe, installedIco);
                 }
-                else if (bootstrapped && !_opts.NoShortcut && !File.Exists(shortcutMarker))
+                else if (!_opts.NoShortcut)
                 {
-                    File.WriteAllText(shortcutMarker, DateTime.UtcNow.ToString("o"), Utf8NoBom);
-                    DialogResult dr = MessageBox.Show(
-                        this,
-                        "Deseja criar um atalho 'Poe2BP' na Área de Trabalho e no Menu Iniciar?",
-                        "Poe2BP instalado com sucesso",
-                        MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Question
-                    );
-                    if (dr == DialogResult.Yes)
+                    string startMenuDir = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+                    bool startMenuNewlyCreated = false;
+                    if (!String.IsNullOrEmpty(startMenuDir))
                     {
-                        string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                        string startMenuDir = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-                        if (!String.IsNullOrEmpty(desktopDir))
-                            CreateShortcutFile(Path.Combine(desktopDir, "Poe2BP.lnk"));
-                        if (!String.IsNullOrEmpty(startMenuDir))
-                            CreateShortcutFile(Path.Combine(startMenuDir, "Poe2BP.lnk"));
+                        string startMenuLnk = Path.Combine(startMenuDir, "Poe2BP.lnk");
+                        startMenuNewlyCreated = !File.Exists(startMenuLnk);
+                        CreateShortcutFile(startMenuLnk, installedExe, installedIco);
+                    }
+
+                    RegisterPerUserInstalledApp(installedExe, installedIco, _opts.DataDir);
+                    if (startMenuNewlyCreated)
+                    {
+                        try
+                        {
+                            NativeMethods.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+                        }
+                        catch
+                        {
+                        }
+                    }
+
+                    string desktopPromptMarker = Path.Combine(_opts.DataDir, "desktop_shortcut_v2.txt");
+                    if (String.IsNullOrEmpty(_opts.ReportFile) && !File.Exists(desktopPromptMarker))
+                    {
+                        File.WriteAllText(desktopPromptMarker, DateTime.UtcNow.ToString("o"), Utf8NoBom);
+                        DialogResult dr = MessageBox.Show(
+                            this,
+                            "O Poe2BP foi instalado no seu Menu Iniciar com ícone próprio!\n\nDeseja criar um atalho também na Área de Trabalho?",
+                            "Poe2BP instalado no Windows",
+                            MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Question
+                        );
+                        if (dr == DialogResult.Yes)
+                        {
+                            string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                            if (!String.IsNullOrEmpty(desktopDir))
+                            {
+                                CreateShortcutFile(Path.Combine(desktopDir, "Poe2BP.lnk"), installedExe, installedIco);
+                            }
+                        }
                     }
                 }
             }
@@ -780,11 +839,81 @@ namespace Poe2BPLauncher
             throw new TimeoutException("Tempo esgotado aguardando o servidor local do Poe2BP responder 200 OK em /api/health.");
         }
 
-        private static void CreateShortcutFile(string lnkPath)
+        private void EnsureInstalledBinaryAndIcon(string appDir, out string installedExe, out string installedIco)
+        {
+            installedExe = Path.Combine(_opts.DataDir, "Poe2BP.exe");
+            installedIco = Path.Combine(_opts.DataDir, "poe2bp.ico");
+            string currentExe = Application.ExecutablePath;
+
+            try
+            {
+                if (!String.Equals(Path.GetFullPath(currentExe), Path.GetFullPath(installedExe), StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Copy(currentExe, installedExe, true);
+                }
+            }
+            catch
+            {
+                if (!File.Exists(installedExe))
+                {
+                    installedExe = currentExe;
+                }
+            }
+
+            try
+            {
+                string repoIco = Path.Combine(appDir, "assets", "poe2bp.ico");
+                if (File.Exists(repoIco))
+                {
+                    File.Copy(repoIco, installedIco, true);
+                }
+                else if (!File.Exists(installedIco))
+                {
+                    Icon assoc = Icon.ExtractAssociatedIcon(currentExe);
+                    if (assoc != null)
+                    {
+                        using (FileStream fs = new FileStream(installedIco, FileMode.Create, FileAccess.Write))
+                        {
+                            assoc.Save(fs);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static void RegisterPerUserInstalledApp(string installedExe, string installedIco, string dataDir)
         {
             try
             {
-                string exePath = Application.ExecutablePath;
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(NativeMethods.UninstallRegSubKey))
+                {
+                    if (key == null)
+                        return;
+                    key.SetValue("DisplayName", "Poe2BP — Path of Exile 2 Build Planner", RegistryValueKind.String);
+                    key.SetValue("DisplayIcon", File.Exists(installedIco) ? installedIco : installedExe, RegistryValueKind.String);
+                    key.SetValue("DisplayVersion", "2.1.1", RegistryValueKind.String);
+                    key.SetValue("Publisher", "Poe2BP Open Source (GPL-3.0)", RegistryValueKind.String);
+                    key.SetValue("InstallLocation", dataDir, RegistryValueKind.String);
+                    key.SetValue("UninstallString", "\"" + installedExe + "\" --uninstall", RegistryValueKind.String);
+                    key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                    key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static void CreateShortcutFile(string lnkPath, string targetExePath, string iconPath)
+        {
+            try
+            {
+                string exePath = !String.IsNullOrEmpty(targetExePath) && File.Exists(targetExePath)
+                    ? targetExePath
+                    : Application.ExecutablePath;
                 Type shellType = Type.GetTypeFromProgID("WScript.Shell");
                 if (shellType == null)
                     return;
@@ -794,6 +923,8 @@ namespace Poe2BPLauncher
                 scType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { exePath });
                 scType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { Path.GetDirectoryName(exePath) });
                 scType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { "Poe2BP — Path of Exile 2 Build Planner & AI Consultant" });
+                string iconLoc = (!String.IsNullOrEmpty(iconPath) && File.Exists(iconPath)) ? (iconPath + ",0") : (exePath + ",0");
+                scType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { iconLoc });
                 scType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
             }
             catch
@@ -913,14 +1044,82 @@ namespace Poe2BPLauncher
 
     internal static class Program
     {
+        private static int RunUninstaller(string dataDir)
+        {
+            DialogResult dr = MessageBox.Show(
+                "Deseja desinstalar o Poe2BP do Windows e remover todos os arquivos locais em:\n" + dataDir + " ?",
+                "Desinstalar Poe2BP",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question
+            );
+            if (dr != DialogResult.Yes)
+                return 0;
+
+            try
+            {
+                string startMenuLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Poe2BP.lnk");
+                if (File.Exists(startMenuLnk))
+                    File.Delete(startMenuLnk);
+            }
+            catch { }
+
+            try
+            {
+                string desktopLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Poe2BP.lnk");
+                if (File.Exists(desktopLnk))
+                    File.Delete(desktopLnk);
+            }
+            catch { }
+
+            try
+            {
+                Registry.CurrentUser.DeleteSubKeyTree(NativeMethods.UninstallRegSubKey, false);
+            }
+            catch { }
+
+            try
+            {
+                NativeMethods.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+            }
+            catch { }
+
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "cmd.exe";
+                psi.Arguments = "/c ping 127.0.0.1 -n 2 > nul & rmdir /s /q \"" + dataDir + "\"";
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                Process.Start(psi);
+            }
+            catch { }
+
+            MessageBox.Show("O Poe2BP foi removido do Menu Iniciar e do Windows.", "Poe2BP Desinstalado", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 0;
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
+            try
+            {
+                NativeMethods.SetCurrentProcessExplicitAppUserModelID(NativeMethods.AppUserModelId);
+            }
+            catch
+            {
+            }
+
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
             LauncherOptions opts = LauncherOptions.Parse(args);
+            if (opts.Uninstall)
+            {
+                return RunUninstaller(opts.DataDir);
+            }
+
             using (SplashForm splash = new SplashForm(opts))
             {
                 Application.Run(splash);

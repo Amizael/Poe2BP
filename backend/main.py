@@ -47,6 +47,8 @@ ALLOWED_STATIC_FILES: frozenset[str] = frozenset(
         "analysis.js",
         "data/tree-data.js",
         "data/meta-db.js",
+        "assets/poe2bp.ico",
+        "assets/icon-256.png",
     }
 )
 
@@ -509,7 +511,22 @@ def main(argv: list[str] | None = None) -> int:
             _close_orch_if_loaded()
         return 0
 
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Poe2BP.Desktop")
+        except Exception:
+            pass
+
     import webview
+
+    ico_candidate = REPO_ROOT / "assets" / "poe2bp.ico"
+    if not ico_candidate.is_file():
+        alt_ico = get_app_data_dir() / "poe2bp.ico"
+        if alt_ico.is_file():
+            ico_candidate = alt_ico
+    icon_arg = str(ico_candidate) if ico_candidate.is_file() else None
 
     window = webview.create_window(
         title="Poe2BP — Path of Exile 2 Build Planner & AI Consultant",
@@ -671,9 +688,9 @@ def main(argv: list[str] | None = None) -> int:
                 except Exception:
                     pass
 
-        webview.start(_run_desktop_self_test, debug=False)
+        webview.start(_run_desktop_self_test, debug=False, icon=icon_arg)
     else:
-        webview.start(debug=False)
+        webview.start(debug=False, icon=icon_arg)
 
     server.should_exit = True
     _close_orch_if_loaded()
